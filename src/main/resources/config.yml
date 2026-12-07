@@ -1,0 +1,167 @@
+Config:
+  # Contribute to our statistics anonymously with FastStats. More information: https://faststats.dev/
+  metrics: true
+
+  # Some debug messages showing what the plugin is doing. They can be identified by the "(DEBUG)" label
+  debug: false
+
+  prompt_screen:
+    # The number of ticks to wait before displaying the screen for the player to accept the resource pack. Keep in
+    # mind that as soon as players join, they are negotiating with the proxy, loading chunks, etc
+    # It is recommended to wait 20 ticks (1 second) before displaying the screen
+    delay: 20
+  
+    # The number of ticks to wait for the player to accept the prompt before kicking them (only when RP is required)
+    #
+    # -1 disables this timeout; keep in mind that if you enable it, there may be issues with players who have a poor
+    # connection or those who are AFK on the resource pack acceptance screen!
+    timeout: -1
+    
+    # A custom message that you can configure to display on the resource pack acceptance screen!
+    # Leave it blank ("") if you want the vanilla message to appear
+    message: |
+      <cyan><bold>Welcome to our server!</bold></cyan>
+      <gray>We need to install some resource packs so you can have an unbeatable experience!</gray>
+      
+      <green>Powered by ResourceChest <3</green>
+      
+  player_protection:
+    # Vanish the player
+    vanish: true
+    
+    # Change the player's gamemode to a temporary one
+    #
+    # SAME = Keep the current gamemode
+    temporal_gamemode: SPECTATOR
+    
+    # Prevents the player from executing commands
+    cancel_commands: true
+    
+    # Prevents the player from teleporting
+    cancel_teleport: true
+    
+    # Prevents the player from moving
+    cancel_movement: true
+  
+    title:
+      # It displays a title to the player
+      enabled: true
+      title: "<b><gradient:#00C900:#008500>Applying Resources!</gradient></b>"
+      subtitle: "<gray>Wait a minute...</gray>"
+    
+  kick:
+    # The number of ticks to wait before kicking a player if any of the conditions listed below occur
+    # 
+    # 0 = immediate kick
+    delay: 0
+    
+    # The list of statuses that will kick the player from the server
+    status:
+      MAX_RETRIES_REACHED:
+        enabled: true
+        kick_message: |
+          <red><bold>You have exceeded the limit on the number of retry attempts to download the resource packs</bold></red>
+          <gray>Check your internet connection and firewall, and try again!</gray>
+          
+          <green>ResourceChest Error:</green> <yellow>MAX_RETRIES_REACHED</yellow>
+      INVALID_URL:
+        enabled: false
+        kick_message: |
+          <red><bold>An internal problem has occurred, and it has not been possible to download the resource packs</bold></red>
+          <gray>Notify a server admin so they can fix the problem!</gray>
+          
+          <green>ResourceChest Error:</green> <yellow>INVALID_URL</yellow>
+      DECLINED:
+        enabled: true
+        kick_message: |
+          <red><bold>You need to accept the resourcepack in order to play</bold></red>
+          <gray>Reconnect and accept the screen that appears!</gray>
+          
+          <green>ResourceChest Error:</green> <yellow>DECLINED</yellow>
+    
+  retries:
+    # The maximum number of retries the server will make whenever a player is unable to load resource packs
+    #
+    # 0 = disabled (if it fails, it is not resent)
+    max: 2
+    
+    # If a player reaches the maximum number of retries, should they be kicked?
+    # The server sends the MAX_RETRIES_REACHED status if this value is set to true
+    kick: true
+    
+    # The list of statuses that will trigger a retry and resend the resource pack to the player
+    status:
+      FAILED_DOWNLOAD:
+        enabled: true
+      FAILED_RELOAD:
+        enabled: false
+      DISCARDED:
+        enabled: true
+
+  self_host:
+    # Serve the resource packs from this machine. This also allows you to optionally use "file:" instead
+    # of "url:" for local resource packs. You can continue to use both!
+    enabled: false
+    
+    # This is the address where the self-host will be set up.
+    # We recommend leaving it set to AUTO so you don't have to configure anything; by default, it uses this
+    # machine's public IP address and the same TCP port as Minecraft.
+    #
+    # If you want to use a specific URL/IP address and/or port, you can do so by entering:
+    # address: "play.example.com:25570"
+    address: AUTO
+    
+    advanced:
+      # Block HTTP requests that do not originate from a Minecraft client?
+      block_non_game_requests: true
+      
+      # Number of simultaneous downloads per IP address before returning HTTP error 429
+      # -1 = disabled
+      max_simultaneous_downloads: 5
+      
+      # Maximum download speed in MB per second per resource pack
+      max_mbps: 30
+    
+  auto_updater:
+    # The plugin will attempt to auto-update when it finds a new version
+    download: true
+    # The plugin will send an update notification when it finds a new version if auto-update is disabled
+    notify: true
+    
+    # How many seconds should the plugin wait before checking again for a new version?
+    delay: 43200 # 12 hours
+  
+Messages:
+  # Language file located in langs/<language>.yml; custom files are supported.
+  language: en
+  
+Resource_Packs:
+  # Mark all resource packs served by the plugin as required
+  required: true
+
+  # The list of resource packs, where you can configure the URL, target versions, and so on
+  list:
+    example:
+      # The URL where the resource pack is being served. It can be a Google Drive link, a Dropbox link, or
+      # even your own CDN. Basically, the page where the RP is hosted
+      url: ""
+      
+      # The resource pack hash
+      # You shouldn't change this, since the plugin generates them using '/rc generate_hashes'
+      hash: ""
+      
+      # The target versions to which the resource pack will be applied. You can add a "+" at the end of the version
+      # number to include all versions higher than that one
+      versions: ["1.20.1", "1.21.1", "26.1.2+"]
+  
+    # Self-hosted from disk (requires self_host.enabled):
+    # example_local:
+    #   - file: "ItemsAdder/output/generated.zip"
+    #     versions: ["1.20+"]
+    
+  # The list of resource packs that the plugin will provide to players
+  # 
+  # The first resource pack is the last one on the players' list; in other words, if you want a texture
+  # pack to take precedence over all the others, you must place it at the end of this list
+  apply:
+    - example

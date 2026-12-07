@@ -1,0 +1,74 @@
+# ====== GENERIC COMMANDS ======
+command:
+  no_permissions: "&cYou don't have permissions to use this command"
+  unknown: "&cUnknown subcommand. Use /rc help"
+  busy: "&eAn operation is already running."
+  error: "&cThe operation could not be completed. &7%ERROR%"
+
+  help:
+    header: "&7Running &aResourceChest &f%VERSION%"
+    lines:
+      - "&8> &2/rc help &7- Shows this message."
+      - "&8> &2/rc reload &7- Reload configs"
+      - "&8> &2/rc resend &a<player|*> &7- Resend the resource packs to the player "
+      - "&8> &2/rc generate_hashes &a<all|rp> &7- Regenerate the resource pack hashes"
+
+  reload:
+    process: "&7Reloading..."
+    success_config: "&aConfig reloaded"
+    success_messages: "&aMessages reloaded"
+    done: "&aSuccessfully reloaded! &7(%MS%ms)"
+    
+  resend:
+    usage: "&7Use /rc resend <player|*>"
+    not_found: "&c%PLAYER% is not online."
+    all: "&aResource packs have been resent to &eall players"
+    singular: "&aResource packs have been resent to &e%PLAYER%"
+    
+  generate_hashes:
+    usage: "&7Use /rc generate_hashes <all|pack>"
+    process: "&7Generating hashes..."
+    done: "&aDone! &b%UPTODATE% already up to date. &e%UPDATED% updated. &c%FAILED% failed."
+    updated_entry: |
+        - &f%NAME% &7(%VERSIONS%)
+          &c%OLDHASH% &7-> &e%NEWHASH%
+
+# ====== RESOURCE PACKS ======
+player:
+  # Set prompt to an empty string to use the vanilla prompt.
+  prompt: |
+    <cyan><bold>Welcome to our server!</bold></cyan>
+    <gray>We need to install some resource packs so you can have an unbeatable experience!</gray>
+
+    <green>Powered by ResourceChest <3</green>
+  protection:
+    title: "<b><gradient:#00C900:#008500>Applying Resources!</gradient></b>"
+    subtitle: "<gray>Wait a minute...</gray>"
+  kick:
+    MAX_RETRIES_REACHED: |
+      <red><bold>You have exceeded the limit on the number of retry attempts to download the resource packs</bold></red>
+      <gray>Check your internet connection and firewall, and try again!</gray>
+
+      <green>ResourceChest Error:</green> <yellow>MAX_RETRIES_REACHED</yellow>
+    INVALID_URL: |
+      <red><bold>An internal problem has occurred, and it has not been possible to download the resource packs</bold></red>
+      <gray>Notify a server admin so they can fix the problem!</gray>
+
+      <green>ResourceChest Error:</green> <yellow>INVALID_URL</yellow>
+    DECLINED: |
+      <red><bold>You need to accept the resourcepack in order to play</bold></red>
+      <gray>Reconnect and accept the screen that appears!</gray>
+
+      <green>ResourceChest Error:</green> <yellow>DECLINED</yellow>
+
+# ====== SYSTEM ======
+system:
+  update:
+    available:
+      - "&b│ ⚠ A stable update for ResourceChest is available"
+      - "&b│ "
+      - "&b│ Latest version: &f%LATEST%"
+      - "&b│ Current version: &f%CURRENT%"
+      - "&b│ "
+      - "&b│ You can download it at:"
+      - "&b│ &f%UPDATELINK%"

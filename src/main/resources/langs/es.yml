@@ -1,0 +1,74 @@
+# ====== COMANDOS GENERALES ======
+command:
+  no_permissions: "&cNo tienes permisos para utilizar este comando"
+  unknown: "&cSubcomando desconocido. Utiliza /rc help"
+  busy: "&eYa hay una operación en curso."
+  error: "&cNo se pudo completar la operación. &7%ERROR%"
+
+  help:
+    header: "&7Ejecutando &aResourceChest &f%VERSION%"
+    lines:
+      - "&8> &2/rc help &7- Muestra este mensaje."
+      - "&8> &2/rc reload &7- Recarga las configuraciones"
+      - "&8> &2/rc resend &a<player|*> &7- Reenvía los paquetes de recursos al jugador"
+      - "&8> &2/rc generate_hashes &a<all|rp> &7- Regenera los hashes de los paquetes de recursos"
+
+  reload:
+    process: "&7Recargando..."
+    success_config: "&aConfiguración recargada"
+    success_messages: "&aMensajes recargados"
+    done: "&a¡Recargado correctamente! &7(%MS%ms)"
+
+  resend:
+    usage: "&7Uso de /rc resend <jugador|*>"
+    not_found: "&c%PLAYER% no está conectado."
+    all: "&aSe han reenviado los paquetes de recursos a &etodos los jugadores"
+    singular: "&aSe han reenviado los paquetes de recursos a &e%PLAYER%"
+
+  generate_hashes:
+    usage: "&7Uso de /rc generate_hashes <all|pack>"
+    process: "&7Generando hashes..."
+    done: "&a¡Listo! &b%UPTODATE% ya estaban actualizados. &e%UPDATED% actualizados. &c%FAILED% fallidos."
+    updated_entry: |
+        - &f%NAME% &7(%VERSIONS%)
+          &c%OLDHASH% &7-> &e%NEWHASH%
+
+# ====== PAQUETES DE RECURSOS ======
+player:
+  # Deja prompt vacío para mostrar el mensaje de Minecraft.
+  prompt: |
+    <cyan><bold>¡Bienvenido al servidor!</bold></cyan>
+    <gray>Instala los paquetes de recursos para jugar con todos los recursos del servidor.</gray>
+
+    <green>Enviado por ResourceChest <3</green>
+  protection:
+    title: "<b><gradient:#00C900:#008500>¡Aplicando recursos!</gradient></b>"
+    subtitle: "<gray>Espera un momento...</gray>"
+  kick:
+    MAX_RETRIES_REACHED: |
+      <red><bold>Se agotaron los intentos de descarga de los paquetes de recursos.</bold></red>
+      <gray>Revisa tu conexión a Internet y vuelve a intentarlo.</gray>
+
+      <green>Error de ResourceChest:</green> <yellow>MAX_RETRIES_REACHED</yellow>
+    INVALID_URL: |
+      <red><bold>Ocurrió un problema al descargar los paquetes de recursos.</bold></red>
+      <gray>Avisa a un administrador del servidor.</gray>
+
+      <green>Error de ResourceChest:</green> <yellow>INVALID_URL</yellow>
+    DECLINED: |
+      <red><bold>Debes aceptar el paquete de recursos para jugar.</bold></red>
+      <gray>Vuelve a conectarte y acéptalo cuando aparezca el aviso.</gray>
+
+      <green>Error de ResourceChest:</green> <yellow>DECLINED</yellow>
+
+# ====== SISTEMA ======
+system:
+  update:
+    available:
+      - "&b│ ⚠ Hay una actualización estable disponible para ResourceChest"
+      - "&b│ "
+      - "&b│ Última versión: &f%LATEST%"
+      - "&b│ Versión actual: &f%CURRENT%"
+      - "&b│ "
+      - "&b│ Puedes descargarla desde:"
+      - "&b│ &f%UPDATELINK%"
