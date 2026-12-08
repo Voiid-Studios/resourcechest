@@ -5,14 +5,13 @@
 
     <groupId>studios.voiid.ResourceChest</groupId>
     <artifactId>ResourceChest</artifactId>
-    <version>26.12.0+INDEVc</version>
+    <version>26.12.0</version>
     <packaging>jar</packaging>
 
     <properties>
-        <maven.compiler.source>17</maven.compiler.source>
-        <maven.compiler.target>17</maven.compiler.target>
+        <maven.compiler.release>8</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <download.source>Unknown</download.source>
+        <download.source>0</download.source>
     </properties>
 
     <repositories>
@@ -84,14 +83,14 @@
                 <filtering>true</filtering>
                 <includes>
                     <include>plugin.yml</include>
-                    <include>download-source.txt</include>
+                    <include>internal.yml</include>
                 </includes>
             </resource>
             <resource>
                 <directory>src/main/resources</directory>
                 <excludes>
                     <exclude>plugin.yml</exclude>
-                    <exclude>download-source.txt</exclude>
+                    <exclude>internal.yml</exclude>
                 </excludes>
             </resource>
         </resources>

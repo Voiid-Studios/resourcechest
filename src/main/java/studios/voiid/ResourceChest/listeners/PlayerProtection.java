@@ -1,8 +1,15 @@
 package studios.voiid.ResourceChest.listeners;
 
+import com.github.retrooper.packetevents.PacketEvents;
+import com.github.retrooper.packetevents.manager.server.ServerVersion;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerTitle;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerTitle.TitleAction;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
@@ -18,18 +25,34 @@ import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.plugin.Plugin;
 import studios.voiid.ResourceChest.core.managers.AdventureManager;
+import studios.voiid.ResourceChest.core.managers.CommandManager;
 import studios.voiid.ResourceChest.core.managers.ConfigManager.Protection;
 
 public final class PlayerProtection implements Listener, AutoCloseable {
-    private record State(Player player, Protection settings, GameMode original) {}
+    private static final class State {
+        private final Player player;
+        private final Protection settings;
+        private final GameMode original;
+        private boolean titleShown;
+
+        public State(Player player, Protection settings, GameMode original) {
+            this.player = player;
+            this.settings = settings;
+            this.original = original;
+        }
+    }
 
     private final Plugin plugin;
     private final AdventureManager adventure;
+    private final CommandManager commands;
+    private final boolean legacyPlayerApi;
     private final Map<UUID, State> protectedPlayers = new HashMap<>();
 
-    public PlayerProtection(Plugin plugin, AdventureManager adventure) {
+    public PlayerProtection(Plugin plugin, AdventureManager adventure, CommandManager commands, ServerVersion serverVersion) {
         this.plugin = plugin;
         this.adventure = adventure;
+        this.commands = commands;
+        this.legacyPlayerApi = serverVersion.isOlderThan(ServerVersion.V_1_13);
     }
 
     public void start(Player player, Protection settings) {
@@ -39,30 +62,71 @@ public final class PlayerProtection implements Listener, AutoCloseable {
         protectedPlayers.put(player.getUniqueId(), state);
         if (settings.vanish()) {
             for (Player viewer : Bukkit.getOnlinePlayers()) {
-                if (viewer != player) viewer.hidePlayer(plugin, player);
+                if (viewer != player) hide(viewer, player);
             }
         }
         if (settings.mode() != null && player.getGameMode() != settings.mode()) player.setGameMode(settings.mode());
-        if (settings.titleEnabled()) {
-            player.sendTitle(adventure.legacy(settings.title()), adventure.legacy(settings.subtitle()), 5, 6000, 10);
-        }
+    }
+
+    public void showLoadingTitle(Player player, Protection settings) {
+        State state = protectedPlayers.get(player.getUniqueId());
+        if (state == null || state.player != player || state.titleShown || !settings.titleEnabled()) return;
+        state.titleShown = true;
+        sendTitle(player, settings);
+    }
+
+    public void clearLoadingTitle(Player player) {
+        State state = protectedPlayers.get(player.getUniqueId());
+        if (state != null && state.player == player) clearLoadingTitle(state);
+    }
+
+    private void clearLoadingTitle(State state) {
+        if (!state.titleShown) return;
+        state.titleShown = false;
+        state.player.resetTitle();
     }
 
     public void finish(Player player) {
-        State state = protectedPlayers.remove(player.getUniqueId());
-        if (state == null) return;
+        State state = protectedPlayers.get(player.getUniqueId());
+        if (state == null || state.player != player || !protectedPlayers.remove(player.getUniqueId(), state)) return;
         if (state.settings.mode() != null && player.getGameMode() != state.original) player.setGameMode(state.original);
         if (state.settings.vanish()) {
-            for (Player viewer : Bukkit.getOnlinePlayers()) viewer.showPlayer(plugin, player);
+            for (Player viewer : Bukkit.getOnlinePlayers()) {
+                if (legacyPlayerApi) viewer.showPlayer(player);
+                else viewer.showPlayer(plugin, player);
+            }
         }
-        if (state.settings.titleEnabled()) player.resetTitle();
+        clearLoadingTitle(state);
+    }
+
+    private void hide(Player viewer, Player player) {
+        if (legacyPlayerApi) viewer.hidePlayer(player);
+        else viewer.hidePlayer(plugin, player);
+    }
+
+    private void sendTitle(Player player, Protection settings) {
+        if (!legacyPlayerApi) {
+            player.sendTitle(adventure.legacy(settings.title()), adventure.legacy(settings.subtitle()), 5, 6000, 10);
+            return;
+        }
+
+        Component title = adventure.packetComponent(settings.title());
+        Component subtitle = adventure.packetComponent(settings.subtitle());
+        sendLegacyTitle(player, TitleAction.SET_TIMES_AND_DISPLAY, null, null);
+        sendLegacyTitle(player, TitleAction.SET_SUBTITLE, null, subtitle == null ? Component.empty() : subtitle);
+        sendLegacyTitle(player, TitleAction.SET_TITLE, title == null ? Component.empty() : title, null);
+    }
+
+    private static void sendLegacyTitle(Player player, TitleAction action, Component title, Component subtitle) {
+        PacketEvents.getAPI().getPlayerManager().sendPacket(player,
+            new WrapperPlayServerTitle(action, title, subtitle, null, 5, 6000, 10));
     }
 
     @EventHandler
     public void hideFromNewViewer(PlayerJoinEvent event) {
         for (State state : protectedPlayers.values()) {
             if (state.settings.vanish() && state.player != event.getPlayer()) {
-                event.getPlayer().hidePlayer(plugin, state.player);
+                hide(event.getPlayer(), state.player);
             }
         }
     }
@@ -71,8 +135,13 @@ public final class PlayerProtection implements Listener, AutoCloseable {
     public void onCommands(PlayerCommandPreprocessEvent event) {
         State state = protectedPlayers.get(event.getPlayer().getUniqueId());
         if (state == null || !state.settings.commands()) return;
-        String command = event.getMessage().split("\\s+", 2)[0];
-        if (event.getPlayer().hasPermission("resourcechest.admin") && (command.equalsIgnoreCase("/rc") || command.equalsIgnoreCase("/resourcechest") || command.equalsIgnoreCase("/resourcechest:resourcechest") || command.equalsIgnoreCase("/resourcechest:rc"))) return;
+        String[] args = event.getMessage().split("\\s+", 3);
+        String command = args[0].toLowerCase(Locale.ROOT);
+        if (command.equals("/rc") || command.equals("/resourcechest") ||
+            command.equals("/resourcechest:resourcechest") || command.equals("/resourcechest:rc")) {
+            String subCommand = args.length == 1 ? "help" : args[1].toLowerCase(Locale.ROOT);
+            if (commands.canUse(event.getPlayer(), subCommand)) return;
+        }
         event.setCancelled(true);
     }
 
@@ -107,6 +176,6 @@ public final class PlayerProtection implements Listener, AutoCloseable {
 
     @Override
     public void close() {
-        for (State state : java.util.List.copyOf(protectedPlayers.values())) finish(state.player);
+        for (State state : new ArrayList<>(protectedPlayers.values())) finish(state.player);
     }
 }

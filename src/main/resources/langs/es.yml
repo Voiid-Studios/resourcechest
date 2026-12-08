@@ -10,7 +10,7 @@ command:
     lines:
       - "&8> &2/rc help &7- Muestra este mensaje."
       - "&8> &2/rc reload &7- Recarga las configuraciones"
-      - "&8> &2/rc resend &a<player|*> &7- Reenvía los paquetes de recursos al jugador"
+      - "&8> &2/rc resend &a<player|*> &7- Reenvía los paquetes de recursos a el/los jugador(es)"
       - "&8> &2/rc generate_hashes &a<all|rp> &7- Regenera los hashes de los paquetes de recursos"
 
   reload:
@@ -35,29 +35,34 @@ command:
 
 # ====== PAQUETES DE RECURSOS ======
 player:
-  # Deja prompt vacío para mostrar el mensaje de Minecraft.
+  # Deja prompt vacío para mostrar el mensaje de Minecraft
   prompt: |
-    <cyan><bold>¡Bienvenido al servidor!</bold></cyan>
-    <gray>Instala los paquetes de recursos para jugar con todos los recursos del servidor.</gray>
+    <aqua><bold>¡Bienvenido a nuestro servidor!</bold></aqua>
+    <gray>¡Tenemos que instalar algunos paquetes de recursos para que puedas disfrutar de una experiencia inigualable!</gray>
 
-    <green>Enviado por ResourceChest <3</green>
+    <green>Con tecnología de ResourceChest <3</green>
   protection:
     title: "<b><gradient:#00C900:#008500>¡Aplicando recursos!</gradient></b>"
     subtitle: "<gray>Espera un momento...</gray>"
   kick:
+    PROMPT_TIMEOUT: |
+      <red><bold>¡Te has tardado demasiado en aceptar los paquetes de recursos!</bold></red>
+      <gray>Sí, probablemente estabas AFK cuando entraste al servidor. ¡Así que vuelve a conectarte y presiona el botón «Aceptar» en la pantalla que aparecerá!</gray>
+
+      <green>Error de ResourceChest:</green> <yellow>PROMPT_TIMEOUT</yellow>
     MAX_RETRIES_REACHED: |
-      <red><bold>Se agotaron los intentos de descarga de los paquetes de recursos.</bold></red>
-      <gray>Revisa tu conexión a Internet y vuelve a intentarlo.</gray>
+      <red><bold>Has superado el límite de intentos de reintento para descargar los paquetes de recursos</bold></red>
+      <gray>¡Revisa tu conexión a Internet y tu firewall, y vuelve a intentarlo!</gray>
 
       <green>Error de ResourceChest:</green> <yellow>MAX_RETRIES_REACHED</yellow>
     INVALID_URL: |
-      <red><bold>Ocurrió un problema al descargar los paquetes de recursos.</bold></red>
-      <gray>Avisa a un administrador del servidor.</gray>
+      <red><bold>Ocurrió un problema al descargar los paquetes de recursos</bold></red>
+      <gray>¡Avísale al administrador del servidor para que pueda solucionar el problema!</gray>
 
       <green>Error de ResourceChest:</green> <yellow>INVALID_URL</yellow>
     DECLINED: |
-      <red><bold>Debes aceptar el paquete de recursos para jugar.</bold></red>
-      <gray>Vuelve a conectarte y acéptalo cuando aparezca el aviso.</gray>
+      <red><bold>Debes aceptar los paquetes de recursos para poder jugar</bold></red>
+      <gray>¡Vuelve a conectarte y presiona el botón «Aceptar» en la pantalla que aparecerá!</gray>
 
       <green>Error de ResourceChest:</green> <yellow>DECLINED</yellow>
 

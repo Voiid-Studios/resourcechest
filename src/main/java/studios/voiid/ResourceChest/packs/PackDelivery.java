@@ -3,18 +3,28 @@ package studios.voiid.ResourceChest.packs;
 import com.github.retrooper.packetevents.PacketEvents;
 import com.github.retrooper.packetevents.event.PacketListenerAbstract;
 import com.github.retrooper.packetevents.event.PacketReceiveEvent;
+import com.github.retrooper.packetevents.event.UserDisconnectEvent;
 import com.github.retrooper.packetevents.manager.server.ServerVersion;
+import com.github.retrooper.packetevents.protocol.ConnectionState;
 import com.github.retrooper.packetevents.protocol.packettype.PacketType;
+import com.github.retrooper.packetevents.protocol.player.ClientVersion;
+import com.github.retrooper.packetevents.protocol.player.User;
+import com.github.retrooper.packetevents.wrapper.configuration.client.WrapperConfigClientSettings;
+import com.github.retrooper.packetevents.wrapper.handshaking.client.WrapperHandshakingClientHandshake;
 import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientResourcePackStatus;
+import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientSettings;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerResourcePackRemove;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerResourcePackSend;
 import java.net.URI;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Collectors;
+import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.IllegalPluginAccessException;
@@ -22,14 +32,26 @@ import org.bukkit.scheduler.BukkitTask;
 import studios.voiid.ResourceChest.RCBootstrap;
 import studios.voiid.ResourceChest.core.managers.AdventureManager;
 import studios.voiid.ResourceChest.core.managers.ConfigManager;
-import studios.voiid.ResourceChest.hosting.SimpleHost;
+import studios.voiid.ResourceChest.hosting.SelfHost;
 import studios.voiid.ResourceChest.listeners.PlayerProtection;
 
 public final class PackDelivery implements AutoCloseable {
-    private static final int MIN_PROTOCOL = ServerVersion.V_1_20_3.getProtocolVersion();
+    private static final int STACKING_PROTOCOL = ServerVersion.V_1_20_3.getProtocolVersion();
     private static final long PROGRESS_TIMEOUT = 6000;
 
-    private record Offer(String name, String url, String hash, boolean local) {}
+    private static final class Offer {
+        private final String name;
+        private final String url;
+        private final String hash;
+        private final boolean local;
+
+        private Offer(String name, String url, String hash, boolean local) {
+            this.name = name;
+            this.url = url;
+            this.hash = hash;
+            this.local = local;
+        }
+    }
 
     private static final class Connection {
         final Player player;
@@ -37,7 +59,11 @@ public final class PackDelivery implements AutoCloseable {
         final ArrayDeque<Offer> pending = new ArrayDeque<>();
         String loginAddress;
         Offer current;
-        UUID id;
+        volatile UUID id;
+        PackRegistry registry;
+        boolean singlePack;
+        boolean supportsPrompt;
+        boolean resendRequested;
         int retries;
         boolean waitingForPrompt;
         BukkitTask task;
@@ -50,33 +76,65 @@ public final class PackDelivery implements AutoCloseable {
     }
 
     private final RCBootstrap plugin;
+    private final int serverProtocol;
     private final ConfigManager config;
-    private final SimpleHost host;
+    private final SelfHost host;
     private final PlayerProtection protection;
     private final AdventureManager adventure;
-    private final Map<UUID, Connection> connections = new HashMap<>();
+    private final Map<UUID, Connection> connections = new ConcurrentHashMap<>();
+    private final Map<User, Integer> handshakeProtocols = new ConcurrentHashMap<>();
+    private final Map<User, String> clientLocales = new ConcurrentHashMap<>();
+    private final Map<Player, String> loginAddresses = new ConcurrentHashMap<>();
+    private final AtomicBoolean warnedAboutLegacyClient = new AtomicBoolean();
     private volatile boolean active = true;
 
     private final PacketListenerAbstract packets = new PacketListenerAbstract() {
         @Override
+        public void onUserDisconnect(UserDisconnectEvent event) {
+            handshakeProtocols.remove(event.getUser());
+            clientLocales.remove(event.getUser());
+        }
+
+        @Override
         public void onPacketReceive(PacketReceiveEvent event) {
-            if (!active || event.getPacketType() != PacketType.Play.Client.RESOURCE_PACK_STATUS) return;
+            if (!active) return;
+            if (event.getPacketType() == PacketType.Handshaking.Client.HANDSHAKE) {
+                WrapperHandshakingClientHandshake handshake = new WrapperHandshakingClientHandshake(event);
+                if (handshake.getNextConnectionState() == ConnectionState.LOGIN && handshake.getProtocolVersion() >= 0) {
+                    handshakeProtocols.put(event.getUser(), handshake.getProtocolVersion());
+                }
+                return;
+            }
+            if (event.getPacketType() == PacketType.Play.Client.CLIENT_SETTINGS) {
+                rememberLocale(event.getUser(), new WrapperPlayClientSettings(event).getLocale());
+                return;
+            }
+            if (event.getPacketType() == PacketType.Configuration.Client.CLIENT_SETTINGS) {
+                rememberLocale(event.getUser(), new WrapperConfigClientSettings(event).getLocale());
+                return;
+            }
+            if (event.getPacketType() != PacketType.Play.Client.RESOURCE_PACK_STATUS) return;
             Player player = event.getPlayer();
             if (player == null) return;
-            var status = new WrapperPlayClientResourcePackStatus(event);
+            Connection connection = connections.get(player.getUniqueId());
+            if (connection == null || connection.player != player) return;
+            UUID offer = connection.id;
+            if (offer == null) return;
+            WrapperPlayClientResourcePackStatus status = new WrapperPlayClientResourcePackStatus(event);
             UUID id = status.getPackId();
             String result = status.getResult().name();
             try {
-                Bukkit.getScheduler().runTask(plugin, () -> receive(player, id, result));
-            } catch (IllegalPluginAccessException shuttingDown) {
-                // The scheduled callback is unnecessary once Bukkit disables the plugin.
+                Bukkit.getScheduler().runTask(plugin, () -> receive(connection, offer, id, result));
+            } catch (IllegalPluginAccessException disabled) {
+                // The plugin was disabled while the packet was being handled.
             }
         }
     };
 
-    public PackDelivery(RCBootstrap plugin, ConfigManager config, SimpleHost host,
+    public PackDelivery(RCBootstrap plugin, ConfigManager config, SelfHost host,
                         PlayerProtection protection, AdventureManager adventure) {
         this.plugin = plugin;
+        this.serverProtocol = PacketEvents.getAPI().getServerManager().getVersion().getProtocolVersion();
         this.config = config;
         this.host = host;
         this.protection = protection;
@@ -84,15 +142,28 @@ public final class PackDelivery implements AutoCloseable {
         PacketEvents.getAPI().getEventManager().registerListener(packets);
     }
 
+    private void rememberLocale(User user, String locale) {
+        if (user == null) return;
+        if (locale == null || locale.isEmpty()) clientLocales.remove(user);
+        else clientLocales.put(user, locale);
+    }
+
+    private String clientLocale(Player player) {
+        User user = PacketEvents.getAPI().getPlayerManager().getUser(player);
+        return user == null ? null : clientLocales.get(user);
+    }
+
     public void rememberLogin(Player player, String hostname) {
+        if (hostname == null || hostname.isEmpty()) return;
+        loginAddresses.put(player, hostname);
+        Bukkit.getScheduler().runTaskLater(plugin, () -> loginAddresses.remove(player, hostname), 600L);
+    }
+
+    public void join(Player player) {
         Connection connection = new Connection(player);
-        connection.loginAddress = hostname;
-        Connection previous = connections.get(player.getUniqueId());
-        if (previous != null && previous.player.isOnline()) return;
+        connection.loginAddress = loginAddresses.remove(player);
         connections.put(player.getUniqueId(), connection);
-        connection.task = Bukkit.getScheduler().runTaskLater(plugin, () -> {
-            if (!player.isOnline()) connections.remove(player.getUniqueId(), connection);
-        }, 600L);
+        schedule(connection);
     }
 
     public void disconnect(Player player) {
@@ -104,37 +175,60 @@ public final class PackDelivery implements AutoCloseable {
     }
 
     public void schedule(Player player) {
+        if (!active || !player.isOnline()) return;
         Connection connection = connections.get(player.getUniqueId());
         if (connection == null || connection.player != player) {
             connection = new Connection(player);
             connections.put(player.getUniqueId(), connection);
         }
+        // The one-pack protocol cannot distinguish a response to an overlapping offer.
+        if (connection.singlePack && connection.id != null && connection.registry == config.getPacks()) {
+            connection.resendRequested = true;
+            return;
+        }
+        schedule(connection);
+    }
+
+    private void schedule(Connection connection) {
         stop(connection, true);
         if (!config.isLoaded()) return;
-        Connection selected = connection;
-        connection.task = Bukkit.getScheduler().runTaskLater(plugin, () -> offer(selected),
-            config.getPromptDelay());
+        connection.registry = config.getPacks();
+        connection.task = Bukkit.getScheduler().runTaskLater(plugin, () -> offer(connection), config.getPromptDelay());
     }
 
     private void offer(Connection connection) {
         Player player = connection.player;
-        if (!player.isOnline()) return;
-        var client = PacketEvents.getAPI().getPlayerManager().getClientVersion(player);
-        int protocol = client == null ? -1 : client.getProtocolVersion();
-        if (protocol < MIN_PROTOCOL) {
-            debug(connection, "Client protocol " + protocol + " is below 1.20.3");
-            return;
-        }
+        if (!active || !player.isOnline() || connection.registry != config.getPacks()) return;
+        ClientVersion client = PacketEvents.getAPI().getPlayerManager().getClientVersion(player);
+        User user = PacketEvents.getAPI().getPlayerManager().getUser(player);
+        Integer handshake = user == null ? null : handshakeProtocols.get(user);
+        int clientProtocol = resolveProtocol(client, handshake);
+        int protocol = clientProtocol < 0 ? serverProtocol : clientProtocol;
+        connection.singlePack = protocol < STACKING_PROTOCOL || serverProtocol < STACKING_PROTOCOL;
+        connection.supportsPrompt = Math.min(protocol, serverProtocol) >= ServerVersion.V_1_17.getProtocolVersion();
         URI base = host.baseFor(player, connection.loginAddress, Bukkit.getPort());
-        for (var variant : config.getPacks().select(protocol, base != null)) {
-            String url = variant.local() ? SimpleHost.url(base, variant.hash()) : variant.source();
+        List<PackRegistry.Variant> selected = connection.registry.select(protocol, clientProtocol, base != null, connection.singlePack);
+        if (connection.singlePack && !selected.isEmpty() && serverProtocol >= STACKING_PROTOCOL
+            && warnedAboutLegacyClient.compareAndSet(false, true)) {
+            plugin.getYALogger().warning("Clients older than 1.20.3 receive only the last compatible pack in Resource_Packs.apply.");
+        }
+        for (PackRegistry.Variant variant : selected) {
+            String url = variant.local() ? SelfHost.url(base, variant.hash()) : variant.source();
             connection.pending.add(new Offer(variant.name(), url, variant.hash(), variant.local()));
         }
-        debug(connection, "Client protocol " + protocol + ", packs " + connection.pending.stream().map(Offer::name).toList());
-        for (UUID id : List.copyOf(connection.installed)) remove(connection, id);
+        String clientInfo;
+        if (clientProtocol < 0) {
+            clientInfo = "unknown (server protocol: " + protocol + ")";
+        } else {
+            String version = client != null && client.getProtocolVersion() == protocol ? client.getReleaseName() : "unknown";
+            clientInfo = version + " (protocol: " + protocol + ")";
+        }
+        debug(connection, "Client " + clientInfo + ", packs "
+            + connection.pending.stream().map(pack -> pack.name).collect(Collectors.toList()));
+        for (UUID id : new ArrayList<>(connection.installed)) remove(connection, id);
         if (connection.pending.isEmpty()) return;
         try {
-            protection.start(player, config.getProtection());
+            protection.start(player, config.getProtection(null));
         } catch (RuntimeException | LinkageError failure) {
             plugin.getYALogger().warning("Could not apply player protection to " + player.getName(), failure);
             protection.finish(player);
@@ -142,20 +236,36 @@ public final class PackDelivery implements AutoCloseable {
         advance(connection);
     }
 
+    private static int resolveProtocol(ClientVersion client, Integer handshake) {
+        int detected = client == null ? -1 : client.getProtocolVersion();
+        // PacketEvents can substitute the closest supported version for an unknown handshake number.
+        // Keep the exact number unless its API reports a different version, for example through a translator.
+        if (handshake != null && (detected < 0 || client == ClientVersion.getById(handshake))) {
+            return handshake;
+        }
+        return detected;
+    }
+
     private void advance(Connection connection) {
         connection.current = connection.pending.pollFirst();
         connection.retries = 0;
-        if (connection.current == null) protection.finish(connection.player);
+        if (connection.current == null) complete(connection);
         else send(connection);
     }
 
+    private void complete(Connection connection) {
+        if (connection.resendRequested) schedule(connection);
+        else protection.finish(connection.player);
+    }
+
     private void send(Connection connection) {
+        protection.clearLoadingTitle(connection.player);
         Offer pack = connection.current;
         UUID id = UUID.randomUUID();
         connection.id = id;
         connection.waitingForPrompt = true;
         try {
-            var prompt = adventure.packPrompt(config.getPromptMessage());
+            Component prompt = connection.supportsPrompt ? adventure.packetComponent(config.getPromptMessage(clientLocale(connection.player))) : null;
             String url = connection.retries > 0 && pack.local ? retryUrl(pack.url, id) : pack.url;
             PacketEvents.getAPI().getPlayerManager().sendPacket(connection.player,
                 new WrapperPlayServerResourcePackSend(id, url, pack.hash, config.isRequired(), prompt));
@@ -166,20 +276,21 @@ public final class PackDelivery implements AutoCloseable {
             return;
         }
         long timeout = config.getPromptTimeout();
-        if (config.isRequired() && timeout >= 0) {
+        if (timeout >= 0) {
             connection.promptTimeout = Bukkit.getScheduler().runTaskLater(plugin, () -> {
-                if (id.equals(connection.id) && connection.waitingForPrompt) fail(connection, "DECLINED");
+                if (id.equals(connection.id) && connection.waitingForPrompt) fail(connection, "PROMPT_TIMEOUT");
             }, Math.max(1, timeout));
         }
         watchdog(connection);
     }
 
-    private void receive(Player player, UUID id, String result) {
-        Connection connection = connections.get(player.getUniqueId());
-        if (connection == null || connection.player != player || id == null || !id.equals(connection.id)) return;
+    private void receive(Connection connection, UUID offer, UUID id, String result) {
+        if (!active || connections.get(connection.player.getUniqueId()) != connection || !offer.equals(connection.id)) return;
+        if (id == null ? !connection.singlePack : !id.equals(offer)) return;
         debug(connection, connection.current.name + " returned " + result);
         switch (result) {
-            case "ACCEPTED", "DOWNLOADED" -> {
+            case "ACCEPTED":
+            case "DOWNLOADED":
                 if (connection.waitingForPrompt) {
                     connection.waitingForPrompt = false;
                     cancel(connection.promptTimeout);
@@ -188,14 +299,23 @@ public final class PackDelivery implements AutoCloseable {
                 } else if (result.equals("DOWNLOADED")) {
                     watchdog(connection);
                 }
-            }
-            case "SUCCESSFULLY_LOADED" -> {
+                if (result.equals("ACCEPTED")) {
+                    try {
+                        Player player = connection.player;
+                        protection.showLoadingTitle(player, config.getProtection(clientLocale(player)));
+                    } catch (RuntimeException | LinkageError failure) {
+                        plugin.getYALogger().warning("Could not show the loading title to " + connection.player.getName(), failure);
+                    }
+                }
+                break;
+            case "SUCCESSFULLY_LOADED":
                 clearTimeouts(connection);
-                connection.installed.add(connection.id);
+                if (!connection.singlePack) connection.installed.add(connection.id);
                 connection.id = null;
                 advance(connection);
-            }
-            default -> fail(connection, result);
+                break;
+            default:
+                fail(connection, result);
         }
     }
 
@@ -215,8 +335,8 @@ public final class PackDelivery implements AutoCloseable {
     }
 
     private boolean kick(Connection connection, String status) {
-        String message = config.getKickMessage(status);
-        if (!config.isRequired() || message == null) return false;
+        String message = config.getKickMessage(status, clientLocale(connection.player));
+        if (message == null) return false;
         stop(connection, true);
         connection.task = Bukkit.getScheduler().runTaskLater(plugin, () -> {
             if (connection.player.isOnline()) connection.player.kickPlayer(adventure.legacy(message));
@@ -228,13 +348,14 @@ public final class PackDelivery implements AutoCloseable {
         cancel(connection.progressTimeout);
         UUID id = connection.id;
         long timeout = config.getPromptTimeout();
-        long delay = connection.waitingForPrompt && config.isRequired() && timeout >= 0
+        long delay = connection.waitingForPrompt && timeout >= 0
             ? Math.max(PROGRESS_TIMEOUT, timeout) : PROGRESS_TIMEOUT;
         connection.progressTimeout = Bukkit.getScheduler().runTaskLater(plugin, () -> {
             if (id.equals(connection.id)) {
                 debug(connection, "Pack stopped reporting progress");
                 if (connection.waitingForPrompt) {
-                    stop(connection, true);
+                    if (connection.resendRequested) schedule(connection);
+                    else stop(connection, true);
                 } else {
                     fail(connection, "FAILED_DOWNLOAD");
                 }
@@ -255,12 +376,14 @@ public final class PackDelivery implements AutoCloseable {
         if (sendRemove && connection.id != null) remove(connection, connection.id);
         connection.id = null;
         connection.current = null;
+        connection.resendRequested = false;
         connection.pending.clear();
         protection.finish(connection.player);
     }
 
     private void remove(Connection connection, UUID id) {
         connection.installed.remove(id);
+        if (connection.singlePack) return;
         try {
             PacketEvents.getAPI().getPlayerManager().sendPacket(connection.player, new WrapperPlayServerResourcePackRemove(id));
         } catch (RuntimeException failure) {
@@ -280,7 +403,7 @@ public final class PackDelivery implements AutoCloseable {
     }
 
     private void debug(Connection connection, String message) {
-        plugin.getYALogger().debug(connection.player.getName() + ": " + message);
+        plugin.debug(connection.player.getName() + ": " + message);
     }
 
     public void resetPending() {
@@ -293,12 +416,16 @@ public final class PackDelivery implements AutoCloseable {
     public void close() {
         active = false;
         PacketEvents.getAPI().getEventManager().unregisterListener(packets);
-        resetPending();
         for (Connection connection : connections.values()) {
-            if (connection.player.isOnline()) {
-                for (UUID id : List.copyOf(connection.installed)) remove(connection, id);
+            boolean online = connection.player.isOnline();
+            stop(connection, online);
+            if (online) {
+                for (UUID id : new ArrayList<>(connection.installed)) remove(connection, id);
             }
         }
+        handshakeProtocols.clear();
+        clientLocales.clear();
+        loginAddresses.clear();
         connections.clear();
     }
 }

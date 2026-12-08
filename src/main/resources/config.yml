@@ -11,19 +11,13 @@ Config:
     # It is recommended to wait 20 ticks (1 second) before displaying the screen
     delay: 20
   
-    # The number of ticks to wait for the player to accept the prompt before kicking them (only when RP is required)
-    #
-    # -1 disables this timeout; keep in mind that if you enable it, there may be issues with players who have a poor
-    # connection or those who are AFK on the resource pack acceptance screen!
+    # How many ticks to wait for a response to the prompt. Use -1 to disable the timeout.
+    # Enable PROMPT_TIMEOUT under kick.status to kick players when this time runs out.
     timeout: -1
-    
-    # A custom message that you can configure to display on the resource pack acceptance screen!
-    # Leave it blank ("") if you want the vanilla message to appear
-    message: |
-      <cyan><bold>Welcome to our server!</bold></cyan>
-      <gray>We need to install some resource packs so you can have an unbeatable experience!</gray>
-      
-      <green>Powered by ResourceChest <3</green>
+
+    #!# The message displayed on the resource pack acceptance screen can be customized in the language files (langs/<language>.yml)
+    #!# If use_player_locale is enabled, each player will see this message in their own language,
+    #!# provided that a matching language file is available.
       
   player_protection:
     # Vanish the player
@@ -44,10 +38,11 @@ Config:
     cancel_movement: true
   
     title:
-      # It displays a title to the player
+      # Shows a loading title after the player accepts the resource pack.
+      #!# The title and subtitle can be customized in the language files (langs/<language>.yml)
+      #!# If use_player_locale is enabled, each player will see these messages in their own language,
+      #!# provided that a matching language file is available
       enabled: true
-      title: "<b><gradient:#00C900:#008500>Applying Resources!</gradient></b>"
-      subtitle: "<gray>Wait a minute...</gray>"
     
   kick:
     # The number of ticks to wait before kicking a player if any of the conditions listed below occur
@@ -55,29 +50,19 @@ Config:
     # 0 = immediate kick
     delay: 0
     
-    # The list of statuses that will kick the player from the server
+    # Enabled statuses can kick players even when Resource_Packs.required is false.
     status:
+      #!# Kick messages can be customized in the language files (langs/<language>.yml)
+      #!# If use_player_locale is enabled, each player will receive these messages in their own language,
+      #!# provided that a matching language file is available
+      PROMPT_TIMEOUT:
+        enabled: true
       MAX_RETRIES_REACHED:
         enabled: true
-        kick_message: |
-          <red><bold>You have exceeded the limit on the number of retry attempts to download the resource packs</bold></red>
-          <gray>Check your internet connection and firewall, and try again!</gray>
-          
-          <green>ResourceChest Error:</green> <yellow>MAX_RETRIES_REACHED</yellow>
       INVALID_URL:
         enabled: false
-        kick_message: |
-          <red><bold>An internal problem has occurred, and it has not been possible to download the resource packs</bold></red>
-          <gray>Notify a server admin so they can fix the problem!</gray>
-          
-          <green>ResourceChest Error:</green> <yellow>INVALID_URL</yellow>
       DECLINED:
         enabled: true
-        kick_message: |
-          <red><bold>You need to accept the resourcepack in order to play</bold></red>
-          <gray>Reconnect and accept the screen that appears!</gray>
-          
-          <green>ResourceChest Error:</green> <yellow>DECLINED</yellow>
     
   retries:
     # The maximum number of retries the server will make whenever a player is unable to load resource packs
@@ -132,36 +117,73 @@ Config:
     delay: 43200 # 12 hours
   
 Messages:
-  # Language file located in langs/<language>.yml; custom files are supported.
+  #!# TIP! #!#
+  #!# You can customize kick messages, the prompt screen message, and the title displayed
+  #!# to players while resource packs are loading directly in the language files.
+  #!# If 'use_player_locale' is enabled, these messages will be displayed in each player's
+  #!# language, provided that a matching translation file is available.
+  #!# Otherwise, the language configured below will be used as a fallback.
+
+  # Language file located in langs/<language>.yml; custom files are supported
   language: en
+
+  # For example, Spanish (Chile) uses langs/es.yml.
+  # If enabled, messages will use the player's Minecraft client language whenever a matching language file
+  # is available
+  # If no matching file is found, the language configured above will be used as a fallback
+  use_player_locale: true
   
 Resource_Packs:
-  # Mark all resource packs served by the plugin as required
+  # Mark the packs as required in Minecraft. Manage kicks separately under Config.kick.status.
   required: true
 
   # The list of resource packs, where you can configure the URL, target versions, and so on
   list:
     example:
       # The URL where the resource pack is being served. It can be a Google Drive link, a Dropbox link, or
-      # even your own CDN. Basically, the page where the RP is hosted
+      # even your own CDN. To put it simply, the page where the RP is hosted
       url: ""
       
       # The resource pack hash
       # You shouldn't change this, since the plugin generates them using '/rc generate_hashes'
       hash: ""
       
-      # The target versions to which the resource pack will be applied. You can add a "+" at the end of the version
-      # number to include all versions higher than that one
-      versions: ["1.20.1", "1.21.1", "26.1.2+"]
+      # Choose which Minecraft versions should receive this RP
+      # ==  This version
+      # >   Newer than this version
+      # >=  This version or newer
+      # <   Older than this version
+      # <=  This version or older
+      # Put each rule in quotes. A player gets the pack if any rule matches.
+      #
+      # If a recent version isn't working, make sure you've updated PacketEvents to the latest version!
+      versions:
+        - "== 1.20.1"
+        - "== 1.21.1"
+        - ">= 26.1.2"
+
+      # Choose which Minecraft protocol should receive this RP
+      #
+      # Most of the time, you won't need to use this, since it's much simpler to do it above, but if a
+      # new version is released and there are problems identifying it, this can help you fix it!
+      #
+      # Use the same operators with a number. You can use protocols on its own or with versions.
+      # A match in either list is enough.
+      #
+      # protocols:
+      #   - "== 47" # Minecraft 1.8.8
   
-    # Self-hosted from disk (requires self_host.enabled):
+    # Self-hosted from disk (requires self_host.enabled)
+    #
     # example_local:
-    #   - file: "ItemsAdder/output/generated.zip"
-    #     versions: ["1.20+"]
+    #   file: "plugins/ItemsAdder/output/generated.zip"
+    #   versions:
+    #     - ">= 1.20"
     
   # The list of resource packs that the plugin will provide to players
   # 
-  # The first resource pack is the last one on the players' list; in other words, if you want a texture
+  # The first resource pack is the last one on the players' list; in other words, if you want a resource
   # pack to take precedence over all the others, you must place it at the end of this list
+  # When the server or client is older than 1.20.3, only the last compatible pack below is sent
   apply:
     - example

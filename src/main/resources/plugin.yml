@@ -1,17 +1,43 @@
 name: ResourceChest
 main: studios.voiid.ResourceChest.RCBootstrap
-api-version: '1.20'
+api-version: '1.13'
 depend: [TsunamiLib, packetevents]
 
 version: '${project.version}'
-authors: [Voiid Studios]
+authors:
+  - Voiid Studios
 
 commands:
   resourcechest:
     description: Manage ResourceChest
-    aliases: [rc]
+    aliases:
+      - "rc"
 
 permissions:
+  resourcechest.*:
+    description: 'Ability to use all ResourceChest commands'
+    children:
+      resourcechest.admin: true
   resourcechest.admin:
-    description: Manage ResourceChest and receive update notifications
+    description: "Ability to use all ResourceChest commands"
+    children:
+      resourcechest.help: true
+      resourcechest.reload: true
+      resourcechest.resend: true
+      resourcechest.generate_hashes: true
+      resourcechest.updatenotify: true
+  resourcechest.help:
     default: op
+    description: 'Shows the list of ResourceChest commands'
+  resourcechest.reload:
+    default: op
+    description: 'Reload configs'
+  resourcechest.resend:
+    default: op
+    description: 'Resend the resource packs to the player'
+  resourcechest.generate_hashes:
+    default: op
+    description: 'Regenerate the resource pack hashes'
+  resourcechest.updatenotify:
+    default: "op"
+    description: "Notifies you when there is a update"

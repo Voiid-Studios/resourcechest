@@ -1,0 +1,5 @@
+# These are internal plugin settings; it's best not to change them,
+# since an incorrect value could cause the plugin to stop working entirely!
+
+Internal:
+  Download_Source: ${download.source}

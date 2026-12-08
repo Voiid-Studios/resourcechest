@@ -24,7 +24,7 @@ public final class PackListener implements Listener {
 
     @EventHandler
     public void onJoin(PlayerJoinEvent event) {
-        delivery.schedule(event.getPlayer());
+        delivery.join(event.getPlayer());
     }
 
     @EventHandler

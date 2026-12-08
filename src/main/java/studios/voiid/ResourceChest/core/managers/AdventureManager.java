@@ -19,15 +19,15 @@ public final class AdventureManager {
         }
     }
 
-    public net.kyori.adventure.text.Component packPrompt(String text) {
-        if (text == null || text.isBlank()) return null;
+    public net.kyori.adventure.text.Component packetComponent(String text) {
+        if (text == null || text.trim().isEmpty()) return null;
         // TsunamiLib and PacketEvents use different Adventure namespaces.
         String json = GsonComponentSerializer.gson().serialize(parse(text));
         return AdventureSerializer.serializer().fromJson(json);
     }
 
     public String legacy(String text) {
-        return text == null || text.isBlank() ? "" : LEGACY.serialize(parse(text));
+        return text == null || text.trim().isEmpty() ? "" : LEGACY.serialize(parse(text));
     }
 
     private Component parse(String text) {

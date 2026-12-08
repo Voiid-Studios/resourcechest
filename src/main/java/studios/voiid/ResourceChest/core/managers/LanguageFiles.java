@@ -7,11 +7,13 @@ import java.io.IOException;
 import java.net.URISyntaxException;
 import java.util.Enumeration;
 import java.util.Locale;
+import java.util.regex.Pattern;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 
 final class LanguageFiles {
     static final String DEFAULT_LANGUAGE = "en";
+    private static final Pattern CLIENT_LOCALE = Pattern.compile("(?i)[a-z]{2,3}(?:[_-][a-z0-9]{2,8})*");
 
     private LanguageFiles() { }
 
@@ -31,14 +33,14 @@ final class LanguageFiles {
         if (exact != null && exact.isFile()) {
             return name;
         }
-        if (name.matches("(?i)[a-z]{2}(?:[_-][a-z0-9]{2,8})*")) {
-            String language = name.substring(0, 2).toLowerCase(Locale.ROOT);
-            File shortened = file(plugin, language);
-            if (shortened != null && shortened.isFile()) {
-                return language;
-            }
-        }
-        return null;
+        String language = clientLanguage(name);
+        File shortened = file(plugin, language);
+        return shortened != null && shortened.isFile() ? language : null;
+    }
+
+    static String clientLanguage(String locale) {
+        if (locale == null || !CLIENT_LOCALE.matcher(locale).matches()) return null;
+        return locale.substring(0, 2).toLowerCase(Locale.ROOT);
     }
 
     static void installBundled(JavaPlugin plugin) {

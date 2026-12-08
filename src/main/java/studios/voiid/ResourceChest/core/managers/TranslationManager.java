@@ -1,5 +1,6 @@
 package studios.voiid.ResourceChest.core.managers;
 
+import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -10,10 +11,13 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.Reader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -21,6 +25,7 @@ public final class TranslationManager {
     private final JavaPlugin plugin;
     private final YALogger logger;
 
+    private final Map<String, FileConfiguration> clientLanguages = new HashMap<>();
     private FileConfiguration jarLangBase;
     private FileConfiguration langBase;
     private FileConfiguration langSelected;
@@ -44,9 +49,19 @@ public final class TranslationManager {
 
         jarLangBase = loadYamlFromResource("langs/en.yml");
         langBase = loadYaml("langs/en.yml");
-        langSelected = currentLang.equals(LanguageFiles.DEFAULT_LANGUAGE) ? langBase : loadYaml("langs/" + currentLang + ".yml");
+        langSelected = currentLang.equals(LanguageFiles.DEFAULT_LANGUAGE) ? langBase : loadClientLanguage(currentLang);
+        clientLanguages.clear();
+        clientLanguages.put(LanguageFiles.DEFAULT_LANGUAGE, langBase);
+        clientLanguages.put(currentLang, langSelected);
 
         syncMissingKeys();
+    }
+
+    private FileConfiguration loadClientLanguage(String language) {
+        String path = "langs/" + language + ".yml";
+        FileConfiguration config = loadYaml(path);
+        config.setDefaults(loadYamlFromResource(path));
+        return config;
     }
 
     private FileConfiguration loadYaml(String path) {
@@ -54,7 +69,14 @@ public final class TranslationManager {
         if (!file.exists()) {
             return new YamlConfiguration();
         }
-        return YamlConfiguration.loadConfiguration(file);
+        try (Reader reader = Files.newBufferedReader(file.toPath(), StandardCharsets.UTF_8)) {
+            YamlConfiguration yaml = new YamlConfiguration();
+            yaml.load(reader);
+            return yaml;
+        } catch (IOException | InvalidConfigurationException e) {
+            logger.passiveWarning("Could not load " + path + ": " + e.getMessage());
+            return new YamlConfiguration();
+        }
     }
 
     private FileConfiguration loadYamlFromResource(String resourcePath) {
@@ -75,18 +97,7 @@ public final class TranslationManager {
             return;
         }
 
-        if (langSelected == null) {
-            langSelected = new YamlConfiguration();
-        }
-
-        if (langBase == null) {
-            langBase = new YamlConfiguration();
-        }
-
-        File selectedFile = LanguageFiles.file(plugin, currentLang);
         File baseFile = LanguageFiles.file(plugin, LanguageFiles.DEFAULT_LANGUAGE);
-
-        boolean changedSelected = false;
         boolean changedBase = false;
 
         for (String key : jarLangBase.getKeys(true)) {
@@ -94,10 +105,6 @@ public final class TranslationManager {
                 continue;
             }
             Object value = jarLangBase.get(key);
-            if (!langSelected.contains(key)) {
-                langSelected.set(key, value);
-                changedSelected = true;
-            }
             if (!langBase.contains(key)) {
                 langBase.set(key, value);
                 changedBase = true;
@@ -105,13 +112,9 @@ public final class TranslationManager {
         }
 
         try {
-            if (changedSelected) {
-                selectedFile.getParentFile().mkdirs();
-                langSelected.save(selectedFile);
-            }
             if (changedBase) {
                 baseFile.getParentFile().mkdirs();
-                langBase.save(baseFile);
+                Files.write(baseFile.toPath(), langBase.saveToString().getBytes(StandardCharsets.UTF_8));
             }
         } catch (IOException e) {
             logger.severe("Failed to save language files during sync: " + e.getMessage());
@@ -120,6 +123,16 @@ public final class TranslationManager {
 
     public String get(String key) {
         return getFromSources(key, getSources());
+    }
+
+    public String getForLocale(String key, String clientLocale) {
+        String language = LanguageFiles.clientLanguage(clientLocale);
+        if (language != null) {
+            FileConfiguration messages = clientLanguages.computeIfAbsent(language, this::loadClientLanguage);
+            String message = messages.getString(key);
+            if (message != null) return message;
+        }
+        return get(key);
     }
 
     public List<String> getStringList(String key) {
@@ -148,14 +161,14 @@ public final class TranslationManager {
 
     private List<FileConfiguration> getSources() {
         List<FileConfiguration> sources = new ArrayList<>();
-        addIfNotEmpty(langSelected, sources);
-        addIfNotEmpty(langBase, sources);
-        addIfNotEmpty(jarLangBase, sources);
+        addSource(langSelected, sources);
+        addSource(langBase, sources);
+        addSource(jarLangBase, sources);
         return sources;
     }
 
-    private void addIfNotEmpty(FileConfiguration config, List<FileConfiguration> list) {
-        if (config == null || config.getKeys(true).isEmpty()) {
+    private void addSource(FileConfiguration config, List<FileConfiguration> list) {
+        if (config == null) {
             return;
         }
         list.add(config);

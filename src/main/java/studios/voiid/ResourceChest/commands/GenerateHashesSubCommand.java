@@ -2,15 +2,20 @@ package studios.voiid.ResourceChest.commands;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.plugin.IllegalPluginAccessException;
+import org.bukkit.scheduler.BukkitScheduler;
+import studios.voiid.ResourceChest.RCBootstrap;
 import studios.voiid.ResourceChest.api.RCCommand;
 import studios.voiid.ResourceChest.commands.interfaces.CmdSender;
 import studios.voiid.ResourceChest.core.PluginContext;
 import studios.voiid.ResourceChest.core.managers.ConfigManager;
+import studios.voiid.ResourceChest.core.managers.MessagesManager;
 import studios.voiid.ResourceChest.packs.PackRegistry;
 
 public final class GenerateHashesSubCommand implements RCCommand {
@@ -28,8 +33,8 @@ public final class GenerateHashesSubCommand implements RCCommand {
 
     @Override
     public void execute(CmdSender sender, ConfigManager config, String[] args) {
-        var messages = config.getMessages();
-        var packs = config.getPacks();
+        MessagesManager messages = config.getMessages();
+        PackRegistry packs = config.getPacks();
         if (args.length != 1 || !(args[0].equalsIgnoreCase("all") || packs.definitions().containsKey(args[0]))) {
             sender.sendMsg(messages.get("command.generate_hashes.usage"));
             return;
@@ -39,22 +44,23 @@ public final class GenerateHashesSubCommand implements RCCommand {
             return;
         }
 
-        var plugin = context.getPlugin();
-        var scheduler = plugin.getServer().getScheduler();
+        RCBootstrap plugin = context.getPlugin();
+        BukkitScheduler scheduler = plugin.getServer().getScheduler();
         String target = args[0];
-        var dataFolder = plugin.getDataFolder().toPath();
-        generating = true;
         sender.sendMsg(messages.get("command.generate_hashes.process"));
+        generating = true;
         scheduler.runTaskAsynchronously(plugin, () -> {
+            Runnable completion;
             try {
-                var result = packs.generate(target, dataFolder, plugin.getYALogger()::warning);
-                scheduler.runTask(plugin, () -> finish(sender, config, packs, result));
-            } catch (IllegalPluginAccessException shuttingDown) {
-                // Bukkit has disabled the plugin.
+                PackRegistry.HashResult result = packs.generate(target, plugin.getYALogger()::warning);
+                completion = () -> finish(sender, config, packs, result);
             } catch (RuntimeException failure) {
-                if (plugin.isEnabled()) {
-                    scheduler.runTask(plugin, () -> reportFailure(sender, config, failure));
-                }
+                completion = () -> reportFailure(sender, config, failure);
+            }
+            try {
+                scheduler.runTask(plugin, completion);
+            } catch (IllegalPluginAccessException disabled) {
+                // The plugin was disabled while the hashes were being generated.
             }
         });
     }
@@ -71,23 +77,35 @@ public final class GenerateHashesSubCommand implements RCCommand {
         }
 
         generating = false;
-        var messages = config.getMessages();
-        sender.sendMsg(messages.get("command.generate_hashes.done", Map.of("%UPTODATE%", Integer.toString(result.unchanged()), "%UPDATED%", Integer.toString(result.updates().size()), "%FAILED%", Integer.toString(result.failed()))));
-        for (var change : result.updates()) {
-            var variant = change.variant();
-            sender.sendMsg(messages.get("command.generate_hashes.updated_entry", Map.of("%NAME%", variant.name(), "%VERSIONS%", String.join(", ", variant.versions()), "%OLDHASH%", variant.configuredHash().isEmpty() ? "-" : variant.configuredHash(), "%NEWHASH%", change.hash())));
+        MessagesManager messages = config.getMessages();
+        Map<String, String> totals = new HashMap<>();
+        totals.put("%UPTODATE%", Integer.toString(result.unchanged()));
+        totals.put("%UPDATED%", Integer.toString(result.updates().size()));
+        totals.put("%FAILED%", Integer.toString(result.failed()));
+        sender.sendMsg(messages.get("command.generate_hashes.done", totals));
+        for (PackRegistry.HashChange change : result.updates()) {
+            PackRegistry.Variant variant = change.variant();
+            Map<String, String> replacements = new HashMap<>();
+            replacements.put("%NAME%", variant.name());
+            List<String> rules = new ArrayList<>(variant.versions());
+            for (String rule : variant.protocolRules()) rules.add("protocol " + rule);
+            replacements.put("%VERSIONS%", String.join(", ", rules));
+            replacements.put("%OLDHASH%", variant.configuredHash().isEmpty() ? "-" : variant.configuredHash());
+            replacements.put("%NEWHASH%", change.hash());
+            sender.sendMsg(messages.get("command.generate_hashes.updated_entry", replacements));
         }
     }
 
     private void reportFailure(CmdSender sender, ConfigManager config, Exception failure) {
         generating = false;
         context.getPlugin().getYALogger().warning("Could not generate ResourceChest hashes", failure);
-        sender.sendMsg(config.getMessages().get("command.error", Map.of("%ERROR%", failure.toString())));
+        String message = config.getMessages().get("command.error", Collections.singletonMap("%ERROR%", failure.toString()));
+        sender.sendMsg(message);
     }
 
     @Override
     public List<String> tabComplete(CommandSender sender, ConfigManager config, String[] args) {
-        if (args.length != 1 || !config.isLoaded()) return List.of();
+        if (args.length != 1 || !config.isLoaded()) return Collections.emptyList();
         List<String> choices = new ArrayList<>();
         choices.add("all");
         choices.addAll(config.getPacks().definitions().keySet());

@@ -11,18 +11,21 @@ import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ServerChannel;
 import io.netty.handler.codec.ByteToMessageDecoder;
+import io.netty.util.concurrent.ScheduledFuture;
+import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Field;
+import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.channels.Channels;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.StandardOpenOption;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -35,6 +38,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import org.bukkit.entity.Player;
 import studios.voiid.ResourceChest.core.managers.ConfigManager.Hosting;
 import studios.voiid.ResourceChest.packs.PackFiles.Local;
@@ -49,7 +53,15 @@ public final class SelfHost implements AutoCloseable {
     private static final byte[] GET = "GET ".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] HEAD = "HEAD ".getBytes(StandardCharsets.US_ASCII);
 
-    private record Routes(Hosting settings, Map<String, Local> files) {}
+    private static final class Routes {
+        private final Hosting settings;
+        private final Map<String, Local> files;
+
+        public Routes(Hosting settings, Map<String, Local> files) {
+            this.settings = settings;
+            this.files = files;
+        }
+    }
 
     private final Set<Channel> listeners = new HashSet<>();
     private final Set<Channel> downloads = ConcurrentHashMap.newKeySet();
@@ -75,7 +87,8 @@ public final class SelfHost implements AutoCloseable {
                 listener.pipeline().addFirst(ACCEPTOR, new ChannelInboundHandlerAdapter() {
                     @Override
                     public void channelRead(ChannelHandlerContext context, Object message) {
-                        if (routes != null && message instanceof Channel child) {
+                        if (routes != null && message instanceof Channel) {
+                            Channel child = (Channel) message;
                             child.pipeline().addFirst(GATE, new HttpGate());
                         }
                         context.fireChannelRead(message);
@@ -87,6 +100,41 @@ public final class SelfHost implements AutoCloseable {
         routes = settings.enabled() ? new Routes(settings, files) : null;
     }
 
+    public void logDownloads(int serverPort, Consumer<String> debug) {
+        Routes active = routes;
+        if (active == null) return;
+        if (active.files.isEmpty()) {
+            debug.accept("Self Host is active with no local resource packs");
+            return;
+        }
+
+        InetSocketAddress listener = listeners.stream()
+            .filter(Channel::isActive)
+            .map(Channel::localAddress)
+            .filter(InetSocketAddress.class::isInstance)
+            .map(InetSocketAddress.class::cast)
+            .findFirst().orElse(null);
+        int port = listener == null ? serverPort : listener.getPort();
+        URI specified = active.settings.address();
+        URI base;
+        if (specified == null) {
+            InetAddress bound = listener == null ? null : listener.getAddress();
+            String host = bound == null ? "127.0.0.1" : bound.getHostAddress();
+            if (bound != null && bound.isAnyLocalAddress()) {
+                host = bound instanceof Inet6Address ? "::1" : "127.0.0.1";
+            }
+            base = address(host, port);
+        } else {
+            base = specified.getPort() >= 0 || "https".equals(specified.getScheme())
+                ? specified : address(specified.getHost(), port);
+        }
+        if (base == null) return;
+
+        String suffix = specified == null ? " (local URL; AUTO uses the player's login address)" : "";
+        active.files.keySet().stream().sorted().forEach(hash ->
+            debug.accept("Resource Packs hosted on " + url(base, hash) + suffix));
+    }
+
     private static Set<Channel> listenChannels() throws ReflectiveOperationException {
         Object connection = SpigotReflectionUtil.getMinecraftServerConnectionInstance();
         Set<Channel> result = new HashSet<>();
@@ -95,13 +143,17 @@ public final class SelfHost implements AutoCloseable {
             for (Field field : type.getDeclaredFields()) {
                 if (java.lang.reflect.Modifier.isStatic(field.getModifiers()) || !List.class.isAssignableFrom(field.getType())) continue;
                 field.setAccessible(true);
-                if (!(field.get(connection) instanceof List<?> values)) continue;
+                Object fieldValue = field.get(connection);
+                if (!(fieldValue instanceof List<?>)) continue;
+                List<?> values = (List<?>) fieldValue;
                 List<?> snapshot;
                 synchronized (values) {
                     snapshot = new ArrayList<>(values);
                 }
                 for (Object value : snapshot) {
-                    if (value instanceof ChannelFuture future && future.channel() instanceof ServerChannel
+                    if (!(value instanceof ChannelFuture)) continue;
+                    ChannelFuture future = (ChannelFuture) value;
+                    if (future.channel() instanceof ServerChannel
                         && future.channel().localAddress() instanceof InetSocketAddress && future.channel().isActive()) {
                         result.add(future.channel());
                     }
@@ -119,16 +171,17 @@ public final class SelfHost implements AutoCloseable {
             return specified;
         }
         Object connection = PacketEvents.getAPI().getPlayerManager().getChannel(player);
-        if (connection instanceof Channel channel && channel.localAddress() instanceof InetSocketAddress address) {
+        if (connection instanceof Channel && ((Channel) connection).localAddress() instanceof InetSocketAddress) {
+            InetSocketAddress address = (InetSocketAddress) ((Channel) connection).localAddress();
             serverPort = address.getPort();
-            if (specified == null && (loginAddress == null || loginAddress.isBlank())) {
+            if (specified == null && (loginAddress == null || loginAddress.trim().isEmpty())) {
                 loginAddress = address.getAddress().getHostAddress();
             }
         }
         if (specified != null) return address(specified.getHost(), serverPort);
-        if (loginAddress == null || loginAddress.isBlank()) return null;
+        if (loginAddress == null || loginAddress.trim().isEmpty()) return null;
         try {
-            String target = loginAddress.strip();
+            String target = loginAddress.trim();
             int separator = target.indexOf('\0');
             if (separator >= 0) target = target.substring(0, separator);
             URI uri = URI.create("http://" + target);
@@ -174,7 +227,7 @@ public final class SelfHost implements AutoCloseable {
             if (listener.pipeline().get(ACCEPTOR) != null) listener.pipeline().remove(ACCEPTOR);
         }
         listeners.clear();
-        downloads.forEach(Channel::close);
+        for (Channel download : downloads) download.close();
         disk.shutdownNow();
     }
 
@@ -194,7 +247,7 @@ public final class SelfHost implements AutoCloseable {
                 boolean get = prefix(input, GET);
                 boolean head = prefix(input, HEAD);
                 if (!get && !head) {
-                    out.add(input.readRetainedSlice(input.readableBytes()));
+                    out.add(input.readSlice(input.readableBytes()).retain());
                     context.pipeline().remove(this);
                     return;
                 }
@@ -250,11 +303,11 @@ public final class SelfHost implements AutoCloseable {
             respond(context, "404 Not Found");
             return;
         }
-        var headers = new HashMap<String, String>();
+        Map<String, String> headers = new HashMap<String, String>();
         for (int index = 1; index < lines.length; index++) {
             int colon = lines[index].indexOf(':');
             if (colon > 0) {
-                headers.put(lines[index].substring(0, colon).toLowerCase(Locale.ROOT), lines[index].substring(colon + 1).strip());
+                headers.put(lines[index].substring(0, colon).toLowerCase(Locale.ROOT), lines[index].substring(colon + 1).trim());
             }
         }
         if (active.settings.gameOnly() && !headers.getOrDefault("user-agent", "").startsWith("Minecraft Java/") && !(headers.containsKey("x-minecraft-version") && (headers.containsKey("x-minecraft-uuid") || headers.containsKey("x-minecraft-username")))) {
@@ -266,9 +319,9 @@ public final class SelfHost implements AutoCloseable {
             respond(context, "429 Too Many Requests");
             return;
         }
-        var download = new Download(context, file, active.settings.megabytes(), start[0].equals("HEAD"));
+        Download download = new Download(context, file, active.settings.megabytes(), start[0].equals("HEAD"));
         context.channel().closeFuture().addListener(future -> download.close());
-        var timeout = context.executor().schedule(() -> {
+        ScheduledFuture<?> timeout = context.executor().schedule(() -> {
             context.close();
         }, 10, TimeUnit.MINUTES);
         context.channel().closeFuture().addListener(future -> timeout.cancel(false));
@@ -344,7 +397,8 @@ public final class SelfHost implements AutoCloseable {
         void next() {
             if (!context.channel().isActive()) return;
             try {
-                byte[] bytes = input.readNBytes((int) Math.min(CHUNK_SIZE, remaining));
+                byte[] bytes = new byte[(int) Math.min(CHUNK_SIZE, remaining)];
+                new DataInputStream(input).readFully(bytes);
                 if (bytes.length == 0) {
                     context.close();
                     return;

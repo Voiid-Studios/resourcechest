@@ -14,6 +14,8 @@ import java.util.HashMap;
 import java.util.Map;
 
 public final class UpdateNotifyListener implements Listener {
+    public static final String PERMISSION = "resourcechest.updatenotify";
+
     private final RCBootstrap plugin;
     private final PluginContext context;
 
@@ -34,7 +36,7 @@ public final class UpdateNotifyListener implements Listener {
         }
 
         Player player = event.getPlayer();
-        if (!player.hasPermission("wonderevents.updatenotify")) {
+        if (!player.hasPermission(PERMISSION)) {
             return;
         }
 

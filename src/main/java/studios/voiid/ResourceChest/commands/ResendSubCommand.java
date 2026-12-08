@@ -1,14 +1,15 @@
 package studios.voiid.ResourceChest.commands;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
-import java.util.Map;
 import org.bukkit.Bukkit;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
-import studios.voiid.ResourceChest.commands.interfaces.CmdSender;
 import studios.voiid.ResourceChest.api.RCCommand;
+import studios.voiid.ResourceChest.commands.interfaces.CmdSender;
 import studios.voiid.ResourceChest.core.managers.ConfigManager;
+import studios.voiid.ResourceChest.core.managers.MessagesManager;
 import studios.voiid.ResourceChest.packs.PackDelivery;
 
 public final class ResendSubCommand implements RCCommand {
@@ -25,7 +26,7 @@ public final class ResendSubCommand implements RCCommand {
 
     @Override
     public void execute(CmdSender sender, ConfigManager config, String[] args) {
-        var messages = config.getMessages();
+        MessagesManager messages = config.getMessages();
         if (args.length != 1) {
             sender.sendMsg(messages.get("command.resend.usage"));
             return;
@@ -38,20 +39,20 @@ public final class ResendSubCommand implements RCCommand {
 
         Player player = Bukkit.getPlayerExact(args[0]);
         if (player == null) {
-            sender.sendMsg(messages.get("command.resend.not_found", Map.of("%PLAYER%", args[0])));
+            sender.sendMsg(messages.get("command.resend.not_found", Collections.singletonMap("%PLAYER%", args[0])));
             return;
         }
         delivery.schedule(player);
-        sender.sendMsg(messages.get("command.resend.singular", Map.of("%PLAYER%", player.getName())));
+        sender.sendMsg(messages.get("command.resend.singular", Collections.singletonMap("%PLAYER%", player.getName())));
     }
 
     @Override
     public List<String> tabComplete(CommandSender sender, ConfigManager config, String[] args) {
-        if (args.length != 1) return List.of();
+        if (args.length != 1) return Collections.emptyList();
         List<String> choices = new ArrayList<>();
         choices.add("*");
         for (Player player : Bukkit.getOnlinePlayers()) {
-            if (!(sender instanceof Player viewer) || viewer.canSee(player)) choices.add(player.getName());
+            if (!(sender instanceof Player) || ((Player) sender).canSee(player)) choices.add(player.getName());
         }
         return choices;
     }

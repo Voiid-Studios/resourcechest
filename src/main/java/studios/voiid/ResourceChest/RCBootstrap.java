@@ -2,7 +2,7 @@ package studios.voiid.ResourceChest;
 
 import com.github.retrooper.packetevents.PacketEvents;
 import com.github.retrooper.packetevents.manager.server.ServerVersion;
-import com.github.retrooper.packetevents.util.PEVersion;
+import java.util.stream.Collectors;
 
 import java.io.IOException;
 import java.time.LocalDate;
@@ -14,13 +14,20 @@ import java.util.OptionalInt;
 import java.util.concurrent.ThreadLocalRandom;
 
 import org.bukkit.Bukkit;
+import org.bukkit.ChatColor;
+import org.bukkit.command.PluginCommand;
 import org.bukkit.configuration.InvalidConfigurationException;
-import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.entity.Player;
+import org.bukkit.plugin.PluginManager;
+import org.bukkit.plugin.IllegalPluginAccessException;
 import org.bukkit.scheduler.BukkitTask;
+import org.bukkit.plugin.java.JavaPlugin;
 import studios.voiid.ResourceChest.core.PluginContext;
+import studios.voiid.ResourceChest.core.managers.AdventureManager;
+import studios.voiid.ResourceChest.core.managers.ConfigManager;
 import studios.voiid.ResourceChest.core.managers.MainCommandManager;
 import studios.voiid.ResourceChest.core.metrics.MetricsManager;
-import studios.voiid.ResourceChest.hosting.SimpleHost;
+import studios.voiid.ResourceChest.hosting.SelfHost;
 import studios.voiid.ResourceChest.listeners.PackListener;
 import studios.voiid.ResourceChest.listeners.PlayerProtection;
 import studios.voiid.ResourceChest.listeners.UpdateNotifyListener;
@@ -42,9 +49,10 @@ public final class RCBootstrap extends JavaPlugin {
 
     private PluginContext context;
     private YALogger yaLogger;
+    private String downloadSource = DownloadSource.UNKNOWN;
     private MetricsManager metricsManager;
     private BukkitTask updateTask;
-    private SimpleHost host;
+    private SelfHost host;
     private PlayerProtection protection;
     private PackDelivery delivery;
 
@@ -56,14 +64,10 @@ public final class RCBootstrap extends JavaPlugin {
     @Override
     public void onEnable() {
         yaLogger = new YALogger(new JavaLoggerImpl(getServer().getLogger()), true, WE_PREFIX);
-        if (PacketEvents.getAPI().getVersion().isOlderThan(new PEVersion(2, 14, 0))) {
-            yaLogger.severe("ResourceChest requires PacketEvents Spigot 2.14.0 or newer.");
-            getServer().getPluginManager().disablePlugin(this);
-            return;
-        }
-        var serverVersion = PacketEvents.getAPI().getServerManager().getVersion();
-        if (serverVersion.isOlderThan(ServerVersion.V_1_20_3)) {
-            yaLogger.severe("ResourceChest requires Minecraft 1.20.3 or newer.");
+        
+        ServerVersion serverVersion = PacketEvents.getAPI().getServerManager().getVersion();
+        if (serverVersion.isOlderThan(ServerVersion.V_1_8_8)) {
+            yaLogger.severe("ResourceChest requires Minecraft 1.8.8 or newer.");
             getServer().getPluginManager().disablePlugin(this);
             return;
         }
@@ -72,6 +76,7 @@ public final class RCBootstrap extends JavaPlugin {
 
         yaLogger.process("Warming up...");
 
+        downloadSource = DownloadSource.load(this);
         sendConsoleBanner();
 
         sendConsoleInformationMessage();
@@ -86,12 +91,12 @@ public final class RCBootstrap extends JavaPlugin {
 
         context = new PluginContext(this);
         metricsManager = new MetricsManager(context);
-        host = new SimpleHost();
-        var adventure = context.getAdventureManager();
-        protection = new PlayerProtection(this, adventure);
+        host = new SelfHost();
+        AdventureManager adventure = context.getAdventureManager();
+        protection = new PlayerProtection(this, adventure, context.getCommandManager(), serverVersion);
         delivery = new PackDelivery(this, context.getConfigManager(), host, protection, adventure);
 
-        var plugins = getServer().getPluginManager();
+        PluginManager plugins = getServer().getPluginManager();
         plugins.registerEvents(protection, this);
         plugins.registerEvents(new PackListener(delivery), this);
 
@@ -117,7 +122,7 @@ public final class RCBootstrap extends JavaPlugin {
         List<String> packs = context.getConfigManager().getPacks().definitions().entrySet().stream()
             .filter(entry -> entry.getValue().stream().anyMatch(variant -> !variant.hash().isEmpty()))
             .map(Map.Entry::getKey)
-            .toList();
+            .collect(Collectors.toList());
         if (packs.isEmpty()) {
             yaLogger.passiveInfo("§9No valid resource packs found");
         } else {
@@ -145,16 +150,19 @@ public final class RCBootstrap extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        yaLogger.process("Turning everything off...");
+
         if (updateTask != null) updateTask.cancel();
         if (delivery != null) delivery.close();
         if (protection != null) protection.close();
         if (host != null) host.close();
         if (metricsManager != null) metricsManager.stop();
+
+        yaLogger.success("See you next time! <3");
     }
 
     private void scheduleUpdateChecks() {
         int delaySeconds = context.getConfigManager().getUpdateCheckDelay();
-        long intervalTicks = delaySeconds * 20L;
 
         Runnable checkTask = () -> {
             if (firstUpdateCheck) {
@@ -167,7 +175,7 @@ public final class RCBootstrap extends JavaPlugin {
             checkUpdates(updateChecker.check());
         };
 
-        getServer().getScheduler().runTaskTimerAsynchronously(this, checkTask, 0L, intervalTicks);
+        updateTask = getServer().getScheduler().runTaskTimerAsynchronously(this, checkTask, 0L, delaySeconds * 20L);
     }
 
     private void checkUpdates(UpdateCheckerResult result) {
@@ -218,7 +226,11 @@ public final class RCBootstrap extends JavaPlugin {
         box.forEach(yaLogger::info);
 
         if (context.getConfigManager().isUpdateNotification()) {
-            getServer().getScheduler().runTask(this, this::notifyOnlineNow);
+            try {
+                getServer().getScheduler().runTask(this, this::notifyOnlineNow);
+            } catch (IllegalPluginAccessException disabled) {
+                // The plugin was disabled while the update check was running.
+            }
         }
 
         if (context.getConfigManager().isAutoUpdate()) {
@@ -237,11 +249,10 @@ public final class RCBootstrap extends JavaPlugin {
         placeholders.put("%CURRENT%", version);
         placeholders.put("%UPDATELINK%", UpdateChecker.RELEASES_PAGE_URL);
 
-        for (org.bukkit.entity.Player player : getServer().getOnlinePlayers()) {
-            if (!player.hasPermission("wonderevents.updatenotify")) {
-                continue;
+        for (Player player : getServer().getOnlinePlayers()) {
+            if (player.hasPermission(UpdateNotifyListener.PERMISSION)) {
+                context.getMessagesManager().sendList(player, "system.update.available", placeholders);
             }
-            context.getMessagesManager().sendList(player, "system.update.available", placeholders);
         }
     }
 
@@ -266,21 +277,29 @@ public final class RCBootstrap extends JavaPlugin {
     }
 
     public void reloadResourceChest() throws IOException, InvalidConfigurationException, ReflectiveOperationException {
-        var config = context.getConfigManager();
+        ConfigManager config = context.getConfigManager();
         config.reload(host);
+        if (PacketEvents.getAPI().getServerManager().getVersion().isOlderThan(ServerVersion.V_1_20_3)) {
+            yaLogger.warning("Minecraft versions before 1.20.3 receive only the last compatible pack in Resource_Packs.apply.");
+        }
         delivery.resetPending();
         yaLogger.setDebug(config.getConfig().getBoolean("Config.debug"));
+        host.logDownloads(getServer().getPort(), this::debug);
     }
 
     private void registerMainCommand() {
-        var command = Objects.requireNonNull(getCommand("resourcechest"));
-        var manager = new MainCommandManager(context);
+        PluginCommand command = Objects.requireNonNull(getCommand("resourcechest"));
+        MainCommandManager manager = new MainCommandManager(context);
         command.setExecutor(manager);
         command.setTabCompleter(manager);
     }
 
     public PluginContext getPluginContext() {
         return context;
+    }
+
+    public void debug(String message) {
+        yaLogger.debug(ChatColor.GOLD + "(DEBUG)" + ChatColor.RESET + " " + message);
     }
 
     public YALogger getYALogger() {
@@ -312,13 +331,17 @@ public final class RCBootstrap extends JavaPlugin {
         yaLogger.info("");
     }
 
+    public String getDownloadSource() {
+        return downloadSource;
+    }
+
     public void sendConsoleInformationMessage() {
         List<String> box = ConsoleBox.builder()
                 .borderColor("§8")
                 .title("§aResourceChest")
                 .line("§fVersion: §a" + version)
                 .line("§fRunning on: " + platformInfo())
-                .line("§fDownloaded from: §a" + DownloadSource.detect(this))
+                .line("§fDownloaded from: §a" + downloadSource)
                 .footer(dateText())
                 .build();
 

@@ -4,7 +4,6 @@ import dev.faststats.ErrorTracker;
 import dev.faststats.bukkit.BukkitContext;
 import dev.faststats.data.Metric;
 import studios.voiid.ResourceChest.core.PluginContext;
-import studios.voiid.ResourceChest.utils.DownloadSource;
 
 public final class MetricsManager {
     private static final String PROJECT_TOKEN = "1dacfad4e98548cc85f69c98136a98b2";
@@ -14,7 +13,6 @@ public final class MetricsManager {
     private final PluginContext context;
     private final long startTime = System.currentTimeMillis();
     private BukkitContext bukkitContext;
-    private String downloadSource;
     private String activeToken;
 
     public MetricsManager(PluginContext context) {
@@ -28,7 +26,7 @@ public final class MetricsManager {
         stop();
         if (token.isEmpty()) return;
 
-        downloadSource = DownloadSource.detect(context.getPlugin());
+        String downloadSource = context.getPlugin().getDownloadSource();
 
         ERROR_TRACKER.getAttributes().put("download_source", downloadSource);
 

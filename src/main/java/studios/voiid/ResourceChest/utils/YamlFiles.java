@@ -10,19 +10,29 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 
 public final class YamlFiles {
-    public record Source(YamlConfiguration yaml, String fingerprint) {}
+    public static final class Source {
+        private final YamlConfiguration yaml;
+        private final String fingerprint;
+
+        public Source(YamlConfiguration yaml, String fingerprint) {
+            this.yaml = yaml;
+            this.fingerprint = fingerprint;
+        }
+
+        public YamlConfiguration yaml() { return yaml; }
+        public String fingerprint() { return fingerprint; }
+    }
 
     private YamlFiles() {}
 
     public static Source read(Path file) throws IOException, InvalidConfigurationException {
         byte[] bytes = Files.readAllBytes(file);
-        var yaml = new YamlConfiguration();
-        try (var reader = new InputStreamReader(new ByteArrayInputStream(bytes), StandardCharsets.UTF_8)) {
+        YamlConfiguration yaml = new YamlConfiguration();
+        try (InputStreamReader reader = new InputStreamReader(new ByteArrayInputStream(bytes), StandardCharsets.UTF_8)) {
             yaml.load(reader);
         }
         return new Source(yaml, fingerprint(bytes));
@@ -49,7 +59,7 @@ public final class YamlFiles {
 
     private static String fingerprint(byte[] bytes) {
         try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+            return TextUtils.toHex(MessageDigest.getInstance("SHA-256").digest(bytes));
         } catch (NoSuchAlgorithmException impossible) {
             throw new IllegalStateException(impossible);
         }

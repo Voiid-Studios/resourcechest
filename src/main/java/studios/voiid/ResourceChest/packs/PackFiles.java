@@ -6,18 +6,30 @@ import java.net.HttpURLConnection;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
 import java.util.Locale;
+import studios.voiid.ResourceChest.utils.TextUtils;
 
 public final class PackFiles {
     private static final long MAX_BYTES = 512L * 1024 * 1024;
 
-    public record Local(Path path, BasicFileAttributes attributes) {
+    public static final class Local {
+        private final Path path;
+        private final BasicFileAttributes attributes;
+
+        public Local(Path path, BasicFileAttributes attributes) {
+            this.path = path;
+            this.attributes = attributes;
+        }
+
+        public Path path() { return path; }
+        public BasicFileAttributes attributes() { return attributes; }
+
         public boolean isCurrent() throws IOException {
-            var current = Files.readAttributes(path, BasicFileAttributes.class);
+            BasicFileAttributes current = Files.readAttributes(path, BasicFileAttributes.class);
             return current.isRegularFile() && current.size() == attributes.size()
                 && current.lastModifiedTime().equals(attributes.lastModifiedTime())
                 && java.util.Objects.equals(current.fileKey(), attributes.fileKey());
@@ -35,18 +47,17 @@ public final class PackFiles {
         return uri;
     }
 
-    public static Local local(Path dataDirectory, String name) throws IOException {
-        Path relative = Path.of(name);
-        if (relative.isAbsolute() || !name.toLowerCase(Locale.ROOT).endsWith(".zip")) {
+    public static Local local(String name) throws IOException {
+        Path relative = Paths.get(name);
+        if (relative.getRoot() != null || !name.toLowerCase(Locale.ROOT).endsWith(".zip")) {
             throw new IOException("Pack files must be relative ZIP paths");
         }
-        Path data = dataDirectory.toRealPath();
-        Path plugins = dataDirectory.toAbsolutePath().getParent().toRealPath();
-        Path path = data.resolve(relative);
-        if (!Files.exists(path)) path = plugins.resolve(relative);
+        Path serverRoot = Paths.get("").toRealPath();
+        Path path = serverRoot.resolve(relative);
+        if (!path.normalize().startsWith(serverRoot)) throw new IOException("Pack path is outside the server root");
         path = path.toRealPath();
-        if (!path.startsWith(plugins) && !path.startsWith(data)) throw new IOException("Pack path is outside plugins");
-        var attributes = Files.readAttributes(path, BasicFileAttributes.class);
+        if (!path.startsWith(serverRoot)) throw new IOException("Pack path is outside the server root");
+        BasicFileAttributes attributes = Files.readAttributes(path, BasicFileAttributes.class);
         if (!attributes.isRegularFile() || attributes.size() > MAX_BYTES) {
             throw new IOException("Expected a ZIP file up to 512 MiB");
         }
@@ -64,7 +75,7 @@ public final class PackFiles {
 
     public static String sha1(URI uri) throws IOException {
         for (int redirects = 0; redirects <= 5; redirects++) {
-            var connection = (HttpURLConnection) uri.toURL().openConnection();
+            HttpURLConnection connection = (HttpURLConnection) uri.toURL().openConnection();
             connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(8000);
             connection.setReadTimeout(10000);
@@ -109,6 +120,6 @@ public final class PackFiles {
             digest.update(buffer, 0, size);
         }
         if (total == 0) throw new IOException("Pack is empty");
-        return HexFormat.of().formatHex(digest.digest());
+        return TextUtils.toHex(digest.digest());
     }
 }

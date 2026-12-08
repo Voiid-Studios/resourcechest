@@ -1,8 +1,11 @@
 package studios.voiid.ResourceChest.core.managers;
 
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
+import org.bukkit.command.CommandSender;
 import studios.voiid.ResourceChest.api.RCCommand;
 import studios.voiid.ResourceChest.commands.GenerateHashesSubCommand;
 import studios.voiid.ResourceChest.commands.HelpSubCommand;
@@ -20,7 +23,7 @@ public final class CommandManager {
     }
 
     public int loadCoreCommands(PackDelivery delivery) {
-        for (RCCommand subCommand : List.of(new HelpSubCommand(context), new ReloadSubCommand(context),
+        for (RCCommand subCommand : Arrays.asList(new HelpSubCommand(context), new ReloadSubCommand(context),
             new ResendSubCommand(delivery), new GenerateHashesSubCommand(context))) {
             commands.put(subCommand.getName(), subCommand);
         }
@@ -31,7 +34,15 @@ public final class CommandManager {
         return commands.get(name);
     }
 
-    List<String> names() {
-        return List.copyOf(commands.keySet());
+    public boolean canUse(CommandSender sender, String name) {
+        RCCommand subCommand = findCommand(name);
+        return subCommand != null && subCommand.canUse(sender);
+    }
+
+    List<String> names(CommandSender sender) {
+        return commands.values().stream()
+            .filter(command -> command.canUse(sender))
+            .map(RCCommand::getName)
+            .collect(Collectors.toList());
     }
 }
