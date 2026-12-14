@@ -35,6 +35,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -56,6 +57,7 @@ public final class SelfHost implements AutoCloseable {
     private static final class Routes {
         private final Hosting settings;
         private final Map<String, Local> files;
+        private int deliveries;
 
         public Routes(Hosting settings, Map<String, Local> files) {
             this.settings = settings;
@@ -64,6 +66,7 @@ public final class SelfHost implements AutoCloseable {
     }
 
     private final Set<Channel> listeners = new HashSet<>();
+    private final List<Routes> retainedRoutes = new CopyOnWriteArrayList<>();
     private final Set<Channel> downloads = ConcurrentHashMap.newKeySet();
     private final Map<InetAddress, Integer> perAddress = new HashMap<>();
     private final ThreadPoolExecutor disk = new ThreadPoolExecutor(4, 4, 10, TimeUnit.SECONDS,
@@ -87,7 +90,7 @@ public final class SelfHost implements AutoCloseable {
                 listener.pipeline().addFirst(ACCEPTOR, new ChannelInboundHandlerAdapter() {
                     @Override
                     public void channelRead(ChannelHandlerContext context, Object message) {
-                        if (routes != null && message instanceof Channel) {
+                        if (message instanceof Channel && (routes != null || !retainedRoutes.isEmpty())) {
                             Channel child = (Channel) message;
                             child.pipeline().addFirst(GATE, new HttpGate());
                         }
@@ -98,6 +101,23 @@ public final class SelfHost implements AutoCloseable {
             }
         }
         routes = settings.enabled() ? new Routes(settings, files) : null;
+    }
+
+    public Runnable retainRoutes() {
+        Routes current = routes;
+        if (current.deliveries++ == 0) retainedRoutes.add(current);
+        return () -> {
+            if (--current.deliveries == 0) retainedRoutes.remove(current);
+        };
+    }
+
+    private Routes routesFor(String hash) {
+        Routes current = routes;
+        if (current != null && current.files.containsKey(hash)) return current;
+        for (Routes retained : retainedRoutes) {
+            if (retained.files.containsKey(hash)) return retained;
+        }
+        return null;
     }
 
     public void logDownloads(int serverPort, Consumer<String> debug) {
@@ -223,6 +243,7 @@ public final class SelfHost implements AutoCloseable {
     public void close() {
         closed = true;
         routes = null;
+        retainedRoutes.clear();
         for (Channel listener : listeners) {
             if (listener.pipeline().get(ACCEPTOR) != null) listener.pipeline().remove(ACCEPTOR);
         }
@@ -293,16 +314,17 @@ public final class SelfHost implements AutoCloseable {
             return;
         }
         String target = start[1].split("\\?", 2)[0];
-        Routes active = routes;
-        if (active == null || !target.matches(ROUTE + "[0-9a-f]{40}\\.zip")) {
+        if (!target.matches(ROUTE + "[0-9a-f]{40}\\.zip")) {
             respond(context, "404 Not Found");
             return;
         }
-        Local file = active.files.get(target.substring(ROUTE.length(), target.length() - 4));
-        if (file == null) {
+        String hash = target.substring(ROUTE.length(), target.length() - 4);
+        Routes active = routesFor(hash);
+        if (active == null) {
             respond(context, "404 Not Found");
             return;
         }
+        Local file = active.files.get(hash);
         Map<String, String> headers = new HashMap<String, String>();
         for (int index = 1; index < lines.length; index++) {
             int colon = lines[index].indexOf(':');

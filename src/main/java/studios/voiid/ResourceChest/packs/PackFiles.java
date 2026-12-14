@@ -14,7 +14,8 @@ import java.util.Locale;
 import studios.voiid.ResourceChest.utils.TextUtils;
 
 public final class PackFiles {
-    private static final long MAX_BYTES = 512L * 1024 * 1024;
+    private static final int MAX_PACK_MIB = 250;
+    private static final long MAX_BYTES = MAX_PACK_MIB * 1024L * 1024L;
 
     public static final class Local {
         private final Path path;
@@ -59,7 +60,7 @@ public final class PackFiles {
         if (!path.startsWith(serverRoot)) throw new IOException("Pack path is outside the server root");
         BasicFileAttributes attributes = Files.readAttributes(path, BasicFileAttributes.class);
         if (!attributes.isRegularFile() || attributes.size() > MAX_BYTES) {
-            throw new IOException("Expected a ZIP file up to 512 MiB");
+            throw new IOException("Expected a ZIP file up to " + MAX_PACK_MIB + " MiB");
         }
         return new Local(path, attributes);
     }
@@ -89,7 +90,7 @@ public final class PackFiles {
                     continue;
                 }
                 if (status != 200) throw new IOException("HTTP " + status);
-                if (connection.getContentLengthLong() > MAX_BYTES) throw new IOException("Pack exceeds 512 MiB");
+                if (connection.getContentLengthLong() > MAX_BYTES) throw new IOException("Pack exceeds " + MAX_PACK_MIB + " MiB");
                 try (InputStream input = connection.getInputStream()) {
                     return digest(input);
                 }
@@ -113,7 +114,7 @@ public final class PackFiles {
         int size;
         while ((size = input.read(buffer)) != -1) {
             total += size;
-            if (total > MAX_BYTES) throw new IOException("Pack exceeds 512 MiB");
+            if (total > MAX_BYTES) throw new IOException("Pack exceeds " + MAX_PACK_MIB + " MiB");
             if (Thread.currentThread().isInterrupted() || System.nanoTime() > deadline) {
                 throw new IOException("Pack read interrupted or timed out");
             }

@@ -1,8 +1,6 @@
 package studios.voiid.ResourceChest.commands;
 
-import java.io.IOException;
 import java.util.Collections;
-import org.bukkit.configuration.InvalidConfigurationException;
 import studios.voiid.ResourceChest.api.RCCommand;
 import studios.voiid.ResourceChest.commands.interfaces.CmdSender;
 import studios.voiid.ResourceChest.core.PluginContext;
@@ -31,17 +29,17 @@ public final class ReloadSubCommand implements RCCommand {
         long start = System.nanoTime();
         MessagesManager previousMessages = config.getMessages();
         if (previousMessages != null) sender.sendMsg(previousMessages.get("command.reload.process"));
-        try {
-            context.getPlugin().reloadResourceChest();
-        } catch (IOException | InvalidConfigurationException | ReflectiveOperationException | RuntimeException failure) {
-            context.getPlugin().getYALogger().warning("Could not reload ResourceChest config", failure);
-            sender.sendMsg(previousMessages == null ? "&cCould not load ResourceChest config. &7" + failure.getMessage() : previousMessages.get("command.error", Collections.singletonMap("%ERROR%", failure.toString())));
-            return;
-        }
+        context.getPlugin().reloadResourceChest(failure -> {
+            if (failure != null) {
+                context.getPlugin().getYALogger().warning("Could not reload ResourceChest config", failure);
+                sender.sendMsg(previousMessages == null ? "&cCould not load ResourceChest config. &7" + failure.getMessage() : previousMessages.get("command.error", Collections.singletonMap("%ERROR%", failure.toString())));
+                return;
+            }
 
-        MessagesManager messages = config.getMessages();
-        sender.sendMsg(messages.get("command.reload.success_config"));
-        sender.sendMsg(messages.get("command.reload.success_messages"));
-        sender.sendMsg(messages.get("command.reload.done", Collections.singletonMap("%MS%", Long.toString((System.nanoTime() - start) / 1_000_000L))));
+            MessagesManager messages = config.getMessages();
+            sender.sendMsg(messages.get("command.reload.success_config"));
+            sender.sendMsg(messages.get("command.reload.success_messages"));
+            sender.sendMsg(messages.get("command.reload.done", Collections.singletonMap("%MS%", Long.toString((System.nanoTime() - start) / 1_000_000L))));
+        });
     }
 }

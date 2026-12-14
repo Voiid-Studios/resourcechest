@@ -7,11 +7,13 @@ import java.util.stream.Collectors;
 import java.io.IOException;
 import java.time.LocalDate;
 import java.util.HashMap;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.OptionalInt;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.Consumer;
 
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
@@ -32,6 +34,7 @@ import studios.voiid.ResourceChest.listeners.PackListener;
 import studios.voiid.ResourceChest.listeners.PlayerProtection;
 import studios.voiid.ResourceChest.listeners.UpdateNotifyListener;
 import studios.voiid.ResourceChest.packs.PackDelivery;
+import studios.voiid.ResourceChest.packs.PackRegistry;
 import studios.voiid.ResourceChest.update.UpdateChecker;
 import studios.voiid.ResourceChest.update.UpdateCheckerResult;
 import studios.voiid.ResourceChest.update.UpdateDownloader;
@@ -55,6 +58,7 @@ public final class RCBootstrap extends JavaPlugin {
     private SelfHost host;
     private PlayerProtection protection;
     private PackDelivery delivery;
+    private boolean reloadingConfig;
 
     private UpdateChecker updateChecker;
     private UpdateDownloader updateDownloader;
@@ -113,7 +117,7 @@ public final class RCBootstrap extends JavaPlugin {
 
         long packsStart = System.nanoTime();
         try {
-            reloadResourceChest();
+            applyResourceChestConfig(context.getConfigManager().prepare());
         } catch (IOException | InvalidConfigurationException | ReflectiveOperationException | RuntimeException failure) {
             yaLogger.severe("Could not load ResourceChest config. Fix the error and run /rc reload.", failure);
             return;
@@ -276,13 +280,54 @@ public final class RCBootstrap extends JavaPlugin {
         return foundNewVersion;
     }
 
-    public void reloadResourceChest() throws IOException, InvalidConfigurationException, ReflectiveOperationException {
+    public void reloadResourceChest(Consumer<Exception> completion) {
+        reloadResourceChest(null, Collections.emptyList(), completion);
+    }
+
+    public void reloadResourceChest(PackRegistry original, List<PackRegistry.HashChange> updates, Consumer<Exception> completion) {
+        if (reloadingConfig) {
+            completion.accept(new IOException("ResourceChest is already reloading"));
+            return;
+        }
+        reloadingConfig = true;
         ConfigManager config = context.getConfigManager();
-        config.reload(host);
+        getServer().getScheduler().runTaskAsynchronously(this, () -> {
+            Runnable finish;
+            try {
+                if (!updates.isEmpty()) config.saveHashes(original, updates);
+                ConfigManager.Loaded candidate = config.prepare();
+                finish = () -> finishResourceChestReload(candidate, completion);
+            } catch (IOException | InvalidConfigurationException | RuntimeException failure) {
+                finish = () -> {
+                    reloadingConfig = false;
+                    completion.accept(failure);
+                };
+            }
+            try {
+                getServer().getScheduler().runTask(this, finish);
+            } catch (IllegalPluginAccessException disabled) {
+                // The plugin was disabled while the config was being loaded.
+            }
+        });
+    }
+
+    private void finishResourceChestReload(ConfigManager.Loaded candidate, Consumer<Exception> completion) {
+        Exception error = null;
+        try {
+            applyResourceChestConfig(candidate);
+        } catch (IOException | ReflectiveOperationException | RuntimeException failure) {
+            error = failure;
+        }
+        reloadingConfig = false;
+        completion.accept(error);
+    }
+
+    private void applyResourceChestConfig(ConfigManager.Loaded candidate) throws IOException, ReflectiveOperationException {
+        ConfigManager config = context.getConfigManager();
+        config.apply(candidate, host);
         if (PacketEvents.getAPI().getServerManager().getVersion().isOlderThan(ServerVersion.V_1_20_3)) {
             yaLogger.warning("Minecraft versions before 1.20.3 receive only the last compatible pack in Resource_Packs.apply.");
         }
-        delivery.resetPending();
         yaLogger.setDebug(config.getConfig().getBoolean("Config.debug"));
         host.logDownloads(getServer().getPort(), this::debug);
     }

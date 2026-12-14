@@ -1,13 +1,11 @@
 package studios.voiid.ResourceChest.commands;
 
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.bukkit.command.CommandSender;
-import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.plugin.IllegalPluginAccessException;
 import org.bukkit.scheduler.BukkitScheduler;
 import studios.voiid.ResourceChest.RCBootstrap;
@@ -66,16 +64,17 @@ public final class GenerateHashesSubCommand implements RCCommand {
     }
 
     private void finish(CmdSender sender, ConfigManager config, PackRegistry packs, PackRegistry.HashResult result) {
-        try {
-            if (!result.updates().isEmpty()) {
-                config.saveHashes(packs, result.updates());
-                context.getPlugin().reloadResourceChest();
-            }
-        } catch (IOException | InvalidConfigurationException | ReflectiveOperationException | RuntimeException failure) {
-            reportFailure(sender, config, failure);
-            return;
+        if (result.updates().isEmpty()) {
+            reportSuccess(sender, config, result);
+        } else {
+            context.getPlugin().reloadResourceChest(packs, result.updates(), failure -> {
+                if (failure == null) reportSuccess(sender, config, result);
+                else reportFailure(sender, config, failure);
+            });
         }
+    }
 
+    private void reportSuccess(CmdSender sender, ConfigManager config, PackRegistry.HashResult result) {
         generating = false;
         MessagesManager messages = config.getMessages();
         Map<String, String> totals = new HashMap<>();

@@ -80,17 +80,68 @@ public final class ConfigManager {
 
     private final RCBootstrap plugin;
     private final Path configFile;
-    private static final class Loaded {
+    public static final class Loaded {
         final YamlFiles.Source source;
         final MessagesManager messages;
         final PackRegistry packs;
         final Protection protection;
+        final Hosting hosting;
 
-        Loaded(YamlFiles.Source source, MessagesManager messages, PackRegistry packs, Protection protection) {
+        Loaded(YamlFiles.Source source, MessagesManager messages, PackRegistry packs, Protection protection, Hosting hosting) {
             this.source = source;
             this.messages = messages;
             this.packs = packs;
             this.protection = protection;
+            this.hosting = hosting;
+        }
+
+        public PackRegistry packs() { return packs; }
+
+        public Protection getProtection(String locale) {
+            YamlConfiguration yaml = source.yaml();
+            if (!protection.titleEnabled() || locale == null || !yaml.getBoolean(USE_PLAYER_LOCALE)) return protection;
+            TranslationManager translations = messages.getTranslations();
+            return protection.withTitle(translations.getForLocale("player.protection.title", locale),
+                translations.getForLocale("player.protection.subtitle", locale));
+        }
+
+        public boolean isRequired() {
+            return source.yaml().getBoolean("Resource_Packs.required", true);
+        }
+
+        public long getPromptTimeout() {
+            return source.yaml().getLong("Config.prompt_screen.timeout", -1);
+        }
+
+        public String getPromptMessage(String locale) {
+            return playerMessage(source.yaml(), messages, "Config.prompt_screen.message", "player.prompt", locale);
+        }
+
+        public boolean shouldRetry(String status) {
+            return source.yaml().getBoolean("Config.retries.status." + status + ".enabled");
+        }
+
+        public int getMaxRetries() {
+            return Math.max(0, source.yaml().getInt("Config.retries.max", 2));
+        }
+
+        public boolean shouldKickOnMaxRetries() {
+            return source.yaml().getBoolean("Config.retries.kick", true);
+        }
+
+        public String getKickMessage(String status, String locale) {
+            YamlConfiguration yaml = source.yaml();
+            String path = "Config.kick.status." + status + ".";
+            if ("PROMPT_TIMEOUT".equals(status) && !yaml.contains(path + "enabled")) {
+                path = "Config.kick.status.DECLINED.";
+            }
+            if (!yaml.getBoolean(path + "enabled")) return null;
+            String message = playerMessage(yaml, messages, path + "kick_message", "player.kick." + status, locale);
+            return message == null ? "Resource pack: " + status : message;
+        }
+
+        public long getKickDelay() {
+            return Math.max(1, source.yaml().getLong("Config.kick.delay"));
         }
     }
 
@@ -101,7 +152,7 @@ public final class ConfigManager {
         configFile = plugin.getDataFolder().toPath().resolve("config.yml");
     }
 
-    public void reload(SelfHost host) throws IOException, InvalidConfigurationException, ReflectiveOperationException {
+    public Loaded prepare() throws IOException, InvalidConfigurationException {
         if (!Files.exists(configFile)) {
             plugin.saveDefaultConfig();
             LanguageFiles.installBundled(plugin);
@@ -126,8 +177,16 @@ public final class ConfigManager {
             playerMessage(yaml, translations, PROTECTION + "title.title", "player.protection.title", null),
             playerMessage(yaml, translations, PROTECTION + "title.subtitle", "player.protection.subtitle", null));
 
-        host.configure(hosting, registry.hosted());
-        loaded = new Loaded(candidate, translations, registry, playerProtection);
+        return new Loaded(candidate, translations, registry, playerProtection, hosting);
+    }
+
+    public void apply(Loaded candidate, SelfHost host) throws IOException, ReflectiveOperationException {
+        host.configure(candidate.hosting, candidate.packs.hosted());
+        loaded = candidate;
+    }
+
+    public Loaded snapshot() {
+        return loaded;
     }
 
     public void saveHashes(PackRegistry original, List<PackRegistry.HashChange> updates)
@@ -173,31 +232,8 @@ public final class ConfigManager {
         return loaded.packs;
     }
 
-    public Protection getProtection(String locale) {
-        Loaded current = loaded;
-        Protection settings = current.protection;
-        YamlConfiguration yaml = current.source.yaml();
-        if (!settings.titleEnabled() || locale == null || !yaml.getBoolean(USE_PLAYER_LOCALE)) return settings;
-        TranslationManager translations = current.messages.getTranslations();
-        return settings.withTitle(translations.getForLocale("player.protection.title", locale),
-            translations.getForLocale("player.protection.subtitle", locale));
-    }
-
-    public boolean isRequired() {
-        return getConfig().getBoolean("Resource_Packs.required", true);
-    }
-
     public long getPromptDelay() {
         return Math.max(1, getConfig().getLong("Config.prompt_screen.delay", 20));
-    }
-
-    public long getPromptTimeout() {
-        return getConfig().getLong("Config.prompt_screen.timeout", -1);
-    }
-
-    public String getPromptMessage(String locale) {
-        Loaded current = loaded;
-        return playerMessage(current.source.yaml(), current.messages, "Config.prompt_screen.message", "player.prompt", locale);
     }
 
     private static String playerMessage(YamlConfiguration yaml, MessagesManager messages, String legacyPath,
@@ -206,34 +242,6 @@ public final class ConfigManager {
             yaml.getBoolean(USE_PLAYER_LOCALE) ? locale : null);
         // Keep explicit overrides from configurations written before messages moved to the language files.
         return yaml.contains(USE_PLAYER_LOCALE) ? message : yaml.getString(legacyPath, message);
-    }
-
-    public boolean shouldRetry(String status) {
-        return getConfig().getBoolean("Config.retries.status." + status + ".enabled");
-    }
-
-    public int getMaxRetries() {
-        return Math.max(0, getConfig().getInt("Config.retries.max", 2));
-    }
-
-    public boolean shouldKickOnMaxRetries() {
-        return getConfig().getBoolean("Config.retries.kick", true);
-    }
-
-    public String getKickMessage(String status, String locale) {
-        Loaded current = loaded;
-        YamlConfiguration yaml = current.source.yaml();
-        String path = "Config.kick.status." + status + ".";
-        if ("PROMPT_TIMEOUT".equals(status) && !yaml.contains(path + "enabled")) {
-            path = "Config.kick.status.DECLINED.";
-        }
-        if (!yaml.getBoolean(path + "enabled")) return null;
-        String message = playerMessage(yaml, current.messages, path + "kick_message", "player.kick." + status, locale);
-        return message == null ? "Resource pack: " + status : message;
-    }
-
-    public long getKickDelay() {
-        return Math.max(1, getConfig().getLong("Config.kick.delay"));
     }
 
     public boolean isMetricsEnabled() {
